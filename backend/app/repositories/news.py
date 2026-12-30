@@ -1,0 +1,121 @@
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Literal
+
+from sqlalchemy import Select, func, or_, select
+from sqlalchemy.orm import joinedload
+
+from app.models.news import NewsArticle, NewsSource
+from app.repositories.base import BaseRepository
+
+_CHUNK = 500
+
+
+class NewsRepository(BaseRepository[NewsArticle]):
+    model = NewsArticle
+
+    async def existing_url_hashes(self, hashes: Sequence[str]) -> set[str]:
+        found: set[str] = set()
+        for i in range(0, len(hashes), _CHUNK):
+            chunk = list(hashes[i : i + _CHUNK])
+            rows = await self.session.scalars(
+                select(NewsArticle.url_hash).where(NewsArticle.url_hash.in_(chunk))
+            )
+            found.update(rows.all())
+        return found
+
+    async def dedup_candidates(
+        self, start: datetime, end: datetime
+    ) -> Sequence[tuple[int, str, str, datetime, int | None]]:
+        """(id, title, title_hash, published_at, duplicate_of_id) of stored articles in range."""
+        result = await self.session.execute(
+            select(
+                NewsArticle.id,
+                NewsArticle.title,
+                NewsArticle.title_hash,
+                NewsArticle.published_at,
+                NewsArticle.duplicate_of_id,
+            ).where(NewsArticle.published_at.between(start, end))
+        )
+        return [tuple(row) for row in result.all()]  # type: ignore[misc]
+
+    async def list_sources(self, *, active_only: bool = False) -> Sequence[NewsSource]:
+        stmt = select(NewsSource).order_by(NewsSource.id)
+        if active_only:
+            stmt = stmt.where(NewsSource.is_active.is_(True))
+        return (await self.session.scalars(stmt)).all()
+
+    async def get_sources_by_slugs(self, slugs: Sequence[str]) -> Sequence[NewsSource]:
+        stmt = select(NewsSource).where(NewsSource.slug.in_(slugs)).order_by(NewsSource.id)
+        return (await self.session.scalars(stmt)).all()
+
+    async def get_with_source(self, article_id: int) -> NewsArticle | None:
+        stmt = (
+            select(NewsArticle)
+            .options(joinedload(NewsArticle.source))
+            .where(NewsArticle.id == article_id)
+        )
+        return (await self.session.scalars(stmt)).one_or_none()
+
+    def _filtered(
+        self,
+        *,
+        source_slug: str | None,
+        q: str | None,
+        published_from: datetime | None,
+        published_to: datetime | None,
+        include_duplicates: bool,
+        include_sample: bool,
+    ) -> Select[tuple[NewsArticle]]:
+        stmt = select(NewsArticle).join(NewsArticle.source)
+        if source_slug:
+            stmt = stmt.where(NewsSource.slug == source_slug)
+        if q:
+            stmt = stmt.where(
+                or_(
+                    NewsArticle.title.icontains(q, autoescape=True),
+                    NewsArticle.summary.icontains(q, autoescape=True),
+                )
+            )
+        if published_from:
+            stmt = stmt.where(NewsArticle.published_at >= published_from)
+        if published_to:
+            stmt = stmt.where(NewsArticle.published_at <= published_to)
+        if not include_duplicates:
+            stmt = stmt.where(NewsArticle.duplicate_of_id.is_(None))
+        if not include_sample:
+            stmt = stmt.where(NewsArticle.is_sample.is_(False))
+        return stmt
+
+    async def search(
+        self,
+        *,
+        offset: int,
+        limit: int,
+        sort_by: Literal["published_at", "fetched_at"] = "published_at",
+        descending: bool = True,
+        source_slug: str | None = None,
+        q: str | None = None,
+        published_from: datetime | None = None,
+        published_to: datetime | None = None,
+        include_duplicates: bool = False,
+        include_sample: bool = True,
+    ) -> tuple[Sequence[NewsArticle], int]:
+        base = self._filtered(
+            source_slug=source_slug,
+            q=q,
+            published_from=published_from,
+            published_to=published_to,
+            include_duplicates=include_duplicates,
+            include_sample=include_sample,
+        )
+        total = await self.session.scalar(select(func.count()).select_from(base.subquery()))
+        column = getattr(NewsArticle, sort_by)
+        order = column.desc() if descending else column.asc()
+        stmt = (
+            base.options(joinedload(NewsArticle.source))
+            .order_by(order, NewsArticle.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        return (await self.session.scalars(stmt)).all(), total or 0

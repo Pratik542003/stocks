@@ -1,0 +1,41 @@
+"""Import every model so `Base.metadata` is complete for Alembic and `create_all`."""
+
+from app.database.base import Base
+from app.models.analysis import (
+    EventClassification,
+    ModelVersion,
+    SentimentResult,
+    StockImpactAssessment,
+)
+from app.models.backtest import BacktestResult
+from app.models.market import (
+    Company,
+    CompanyAlias,
+    IndexPrice,
+    MarketIndex,
+    Sector,
+    StockPrice,
+)
+from app.models.news import NewsArticle, NewsSource
+from app.models.user import Alert, User, Watchlist, WatchlistItem
+
+__all__ = [
+    "Alert",
+    "BacktestResult",
+    "Base",
+    "Company",
+    "CompanyAlias",
+    "EventClassification",
+    "IndexPrice",
+    "MarketIndex",
+    "ModelVersion",
+    "NewsArticle",
+    "NewsSource",
+    "Sector",
+    "SentimentResult",
+    "StockImpactAssessment",
+    "StockPrice",
+    "User",
+    "Watchlist",
+    "WatchlistItem",
+]

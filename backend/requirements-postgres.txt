@@ -1,0 +1,2 @@
+# PostgreSQL driver; needed only when DATABASE_URL points at PostgreSQL.
+asyncpg>=0.30
