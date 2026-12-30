@@ -6,8 +6,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt requirements-postgres.txt ./
+COPY requirements.txt requirements-postgres.txt requirements-ml.txt ./
 RUN pip install -r requirements.txt -r requirements-postgres.txt
+# Optional FinBERT support (adds about 1 GB): docker build --build-arg INSTALL_ML=true .
+ARG INSTALL_ML=false
+RUN if [ "$INSTALL_ML" = "true" ]; then \
+        pip install torch --index-url https://download.pytorch.org/whl/cpu && \
+        pip install -r requirements-ml.txt; \
+    fi
 
 COPY . .
 

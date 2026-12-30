@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -61,9 +61,26 @@ class Settings(BaseSettings):
     dedupe_window_hours: int = Field(72, ge=1)
     newsapi_key: str | None = None
 
-    @field_validator("newsapi_key", mode="before")
+    # --- Sentiment ---
+    # "auto" uses FinBERT when torch and transformers are installed, else the word-list baseline.
+    sentiment_backend: Literal["auto", "finbert", "lexicon"] = "auto"
+    # NOTE: ProsusAI/finbert is licensed CC BY-NC-SA 4.0 (non-commercial). Swap in a
+    # permissively licensed three-class sentiment model for commercial use.
+    finbert_model_name: str = "ProsusAI/finbert"
+    finbert_revision: str | None = None  # pin a Hugging Face commit for reproducibility
+    sentiment_max_length: int = Field(256, ge=16, le=512)
+    # Characters of the article summary appended to the headline for classification (0 = headline only).
+    sentiment_summary_chars: int = Field(300, ge=0, le=2000)
+    sentiment_batch_size: int = Field(16, ge=1, le=128)
+    torch_num_threads: int | None = Field(None, ge=1)
+    sentiment_after_ingest: bool = True  # scheduler: analyse new articles after each fetch
+    sentiment_run_limit: int = Field(200, ge=1)
+    # Overrides for scoring weights/parameters, e.g. {"recency_half_life_hours": 12}.
+    score_config: dict[str, Any] = {}
+
+    @field_validator("newsapi_key", "finbert_revision", "torch_num_threads", mode="before")
     @classmethod
-    def _blank_key_is_none(cls, value: str | None) -> str | None:
+    def _blank_is_none(cls, value: str | None) -> str | None:
         return value or None
 
     @field_validator("database_url")

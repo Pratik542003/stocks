@@ -5,7 +5,9 @@ from fastapi import APIRouter, Query, Request
 
 from app.api.deps import CurrentSuperuser, DbSession, Pagination
 from app.core.exceptions import AppError, NotFoundError
-from app.repositories.news import NewsRepository
+from app.models.enums import SentimentLabel
+from app.repositories.news import NewsRepository, SortField
+from app.repositories.sentiment import SentimentRepository
 from app.schemas.common import ErrorResponse, Page
 from app.schemas.news import (
     IngestRequest,
@@ -14,6 +16,7 @@ from app.schemas.news import (
     NewsArticleRead,
     NewsSourceRead,
 )
+from app.schemas.sentiment import SentimentDetail, SentimentSummary
 
 router = APIRouter(prefix="/news", tags=["News"])
 
@@ -36,7 +39,8 @@ async def list_news(
     published_to: Annotated[datetime | None, Query(description="Inclusive, timezone-aware")] = None,
     include_duplicates: Annotated[bool, Query(description="Include articles linked to earlier coverage")] = False,
     include_sample: Annotated[bool, Query(description="Include synthetic sample fixtures")] = True,
-    sort_by: Literal["published_at", "fetched_at"] = "published_at",
+    sentiment: Annotated[SentimentLabel | None, Query(description="Only articles with this sentiment label")] = None,
+    sort_by: SortField = "published_at",
     order: Literal["desc", "asc"] = "desc",
 ) -> Page[NewsArticleRead]:
     rows, total = await NewsRepository(session).search(
@@ -50,8 +54,15 @@ async def list_news(
         published_to=_require_aware(published_to, "published_to"),
         include_duplicates=include_duplicates,
         include_sample=include_sample,
+        sentiment=sentiment,
     )
-    items = [NewsArticleRead.model_validate(r) for r in rows]
+    current = await SentimentRepository(session).current_sentiments([r.id for r in rows])
+    items = []
+    for row in rows:
+        item = NewsArticleRead.model_validate(row)
+        if row.id in current:
+            item.sentiment = SentimentSummary.from_rows(*current[row.id])
+        items.append(item)
     return Page.build(items, total, pagination)
 
 
@@ -71,7 +82,11 @@ async def get_news(article_id: int, session: DbSession) -> NewsArticleDetail:
     article = await NewsRepository(session).get_with_source(article_id)
     if article is None:
         raise NotFoundError("News article not found")
-    return NewsArticleDetail.model_validate(article)
+    detail = NewsArticleDetail.model_validate(article)
+    current = await SentimentRepository(session).current_sentiments([article.id])
+    if article.id in current:
+        detail.sentiment = SentimentDetail.from_rows(*current[article.id])
+    return detail
 
 
 @router.post(

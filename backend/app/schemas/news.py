@@ -5,6 +5,7 @@ from pydantic import Field, computed_field
 
 from app.models.enums import SourceType
 from app.schemas.common import APIModel, UTCDatetime
+from app.schemas.sentiment import SentimentDetail, SentimentSummary
 
 
 class NewsSourceBrief(APIModel):
@@ -39,6 +40,8 @@ class NewsArticleRead(APIModel):
     # True for bundled synthetic fixtures; never real news.
     is_sample: bool
     duplicate_of_id: int | None
+    # Null until the article has been analysed (see POST /sentiment/run).
+    sentiment: SentimentSummary | None = None
 
     raw_metadata: Annotated[dict, Field(exclude=True)]
 
@@ -56,6 +59,7 @@ class NewsArticleRead(APIModel):
 
 class NewsArticleDetail(NewsArticleRead):
     content: str | None
+    sentiment: SentimentDetail | None = None
 
 
 class IngestRequest(APIModel):

@@ -1,7 +1,7 @@
 # Indian Stock Market Intelligence – Backend
 
 AI-powered news, sentiment and market-impact analysis for Indian equities.
-**Done so far: Phase 1 (FastAPI, database, auth, migrations) and Phase 2 (news fetching and deduplication).**
+**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication) and Phase 3 (FinBERT sentiment and scoring).**
 
 > Sentiment and impact figures are model-based estimates for research and education. They are not guaranteed outcomes and not investment advice.
 
@@ -11,7 +11,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 |---|---|---|
 | 1 | FastAPI setup and database | ✅ |
 | 2 | News fetching and deduplication | ✅ |
-| 3 | FinBERT sentiment | – |
+| 3 | FinBERT sentiment | ✅ |
 | 4 | Company and sector detection | – |
 | 5 | Market impact engine | – |
 | 6 | Market data | – |
@@ -78,6 +78,12 @@ Set `SECRET_KEY` (32+ random characters) and `APP_ENV=production` for real deplo
 | `RESPECT_ROBOTS_TXT` | `true` | Feed fetches obey robots.txt |
 | `NEWS_INITIAL_LOOKBACK_HOURS` | `24` | First-run window for sources that support a time range |
 | `DEDUPE_SIMILARITY_THRESHOLD`, `DEDUPE_WINDOW_HOURS` | `0.85`, `72` | Near-duplicate headline matching |
+| `SENTIMENT_BACKEND` | `auto` | `auto` = FinBERT if torch and transformers are installed, else the word-list baseline; or force `finbert` / `lexicon` |
+| `FINBERT_MODEL_NAME`, `FINBERT_REVISION` | `ProsusAI/finbert`, *(empty)* | Any three-class (positive/negative/neutral) Hugging Face model; pin a commit for reproducibility |
+| `SENTIMENT_MAX_LENGTH`, `SENTIMENT_BATCH_SIZE`, `TORCH_NUM_THREADS` | `256`, `16`, *(auto)* | CPU inference tuning |
+| `SENTIMENT_SUMMARY_CHARS` | `300` | Characters of the summary added to the headline (0 = headline only) |
+| `SENTIMENT_AFTER_INGEST`, `SENTIMENT_RUN_LIMIT` | `true`, `200` | Scheduler analyses new articles after each fetch |
+| `SCORE_CONFIG` | `{}` | JSON overrides for scoring weights, e.g. `{"recency_half_life_hours": 12, "impact_weights": {"recency": 0.3}}` |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | `10`, `20`, `30`, `1800` | PostgreSQL pooling |
 
 ## API conventions (for the React/TypeScript client)
@@ -131,6 +137,55 @@ Or via the API (superuser only): `POST /api/v1/news/ingest`. To create a superus
 **Timestamps and look-ahead bias (important for Phase 7).** `published_at` is the source's publication time in UTC, never the fetch time. Two cases are labelled so backtesting can be careful: `published_at_precision = "date"` (source gave only a day, so treat the time as end of day) and, for GDELT, `raw_metadata.published_at_basis = "gdelt_seendate"` (when GDELT first saw it, never earlier than the true time).
 
 **Beginner notes:** *RSS* is a standard XML format publishers use to list recent articles. *Deduplication* avoids counting one story many times. *Exponential backoff* means waiting 1s, 2s, 4s... between retries so we do not hammer a struggling server. *robots.txt* is a file where a website states which automated access it permits.
+
+## Sentiment analysis (Phase 3)
+
+**Install FinBERT (optional, about 1 GB of disk, CPU only, no GPU needed):**
+
+```powershell
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements-ml.txt
+```
+
+Without these packages the app still runs, using a small word-list baseline (`lexicon-baseline`) that is **not** FinBERT and is much less accurate; it exists for offline development and tests. The first FinBERT call downloads about 440 MB of weights to the Hugging Face cache (set `HF_HUB_OFFLINE=1` afterwards to forbid network use).
+
+```powershell
+python -m scripts.analyze_sentiment --text "TCS reports quarterly profit above estimates" --explain
+python -m scripts.analyze_sentiment                 # analyse stored articles that have no sentiment yet
+python -m scripts.analyze_sentiment --rescore       # recompute scores later (recency decays); no model needed
+```
+
+Analysing about 140 articles took roughly 33 seconds on a laptop CPU.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/sentiment/analyze` | Classify up to 32 texts (login required). `explain=true` adds the words that most influenced the result (at most 5 texts) |
+| `POST /api/v1/sentiment/run` | Analyse stored articles without sentiment (superuser) |
+| `GET /api/v1/sentiment/model` | Which backend is active, whether the weights are loaded, licence note |
+| `GET /api/v1/news` | Now includes a `sentiment` object; new filter `sentiment=Positive\|Negative\|Neutral` and `sort_by=sentiment_score\|impact_score` |
+| `GET /api/v1/news/{id}` | Adds `sentiment.score_breakdown`, showing how each factor contributed |
+
+Each result has the label, `confidence`, the three probabilities, an `explanation`, and the model name and exact version (the Hugging Face commit hash), which are also recorded in `model_versions`. Only one sentiment model version is active at a time; switching models re-analyses articles for the new version and keeps the old results.
+
+**Scores (all weights configurable via `SCORE_CONFIG`, covered by tests):**
+
+- `sentiment_score` (-100..+100) = 100 × (P(positive) − P(negative)) × *reliability*, where reliability blends source credibility and novelty (a repeat of an already-reported story counts for less).
+- `impact_score` (0..100) = weighted mean of sentiment strength, credibility, recency (half-life 24 h), and how many outlets repeated the story.
+- `confidence_score` (0..1) = model confidence, scaled down when factors are still missing.
+- Factors that do not exist yet (company relevance, event importance, historical reaction; Phases 4, 5, 7) are listed under `unavailable_factors` and left out, with the remaining weights renormalised. They are never guessed.
+
+**Read this before trusting the numbers**
+
+- **Sentiment is not price impact.** FinBERT judges the *tone of the wording*, not the economics. In our own check it labelled "RBI announces repo rate reduction" **Negative** (the word "reduction"), although rate cuts are generally seen as good for banks, real estate and autos; it also read "Fed holds rates steady, signals cautious outlook" as Negative. Turning news into expected market effect is the job of the Phase 5 impact engine. Until then `impact_score` is a news-prominence proxy, not a market-impact estimate.
+- `confidence` is the model's softmax probability, not a measured accuracy. Confident predictions can be wrong.
+- FinBERT was trained on full sentences, and an unpunctuated headline can flip its answer, so the wrapper adds a full stop when missing (regression-tested against the real model).
+- English only: non-English articles are skipped. Long summaries dilute the headline, so only the first 300 characters are used.
+- **Licence:** `ProsusAI/finbert` is CC BY-NC-SA 4.0, **non-commercial use only**. That is fine for a free personal or educational project; for anything commercial, set `FINBERT_MODEL_NAME` to a model whose licence permits it (check the licence and its training data).
+- Explanations come from *occlusion*: each word is removed in turn and the drop in the predicted class's probability is measured. It reflects model behaviour but is slow, so it is on-demand only.
+
+Run the real-model tests with `$env:RUN_ML_TESTS="1"; pytest tests/test_finbert_real.py` (they are skipped by default).
+
+**Beginner notes:** *FinBERT* is a language model (BERT) further trained on financial text. *Softmax* turns the model's raw outputs into three probabilities that add up to 1. *Batching* classifies many texts in one pass, which is faster on a CPU. *Half-life* means the recency weight halves every 24 hours.
 
 ## Architecture (Phase 1)
 

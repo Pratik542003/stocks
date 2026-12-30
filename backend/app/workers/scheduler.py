@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.database.session import session_scope
 from app.repositories.news import NewsRepository
 from app.services.news.ingestion import IngestionService
+from app.services.sentiment.service import SentimentService
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,8 @@ class NewsScheduler:
 
     In-process, so every API worker would run every job. With Redis, a short-lived lock
     ensures only one worker fetches a given source per interval. Without Redis, run a single
-    worker (the default `uvicorn` command is single-process).
+    worker (the default `uvicorn` command is single-process). When a sentiment service is
+    supplied, new articles are analysed right after each successful fetch.
     """
 
     def __init__(
@@ -26,10 +28,12 @@ class NewsScheduler:
         session_factory: async_sessionmaker[AsyncSession],
         service: IngestionService,
         redis: Redis | None,
+        sentiment: SentimentService | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.service = service
         self.redis = redis
+        self.sentiment = sentiment
         self.scheduler = AsyncIOScheduler(timezone="UTC")
 
     async def start(self) -> None:
@@ -73,3 +77,11 @@ class NewsScheduler:
                 await self.service.ingest_sources(session, [slug])
         except Exception:  # keep the job alive for the next interval
             logger.exception("scheduled ingestion failed", extra={"source": slug})
+            return
+        if self.sentiment is None:
+            return
+        try:  # separate transaction: ingested articles stay committed even if analysis fails
+            async for session in session_scope(self.session_factory):
+                await self.sentiment.analyze_pending(session)
+        except Exception:
+            logger.exception("scheduled sentiment analysis failed", extra={"source": slug})

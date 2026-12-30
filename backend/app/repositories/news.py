@@ -1,13 +1,16 @@
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import joinedload
 
+from app.models.analysis import ModelVersion, SentimentResult
+from app.models.enums import SentimentLabel
 from app.models.news import NewsArticle, NewsSource
 from app.repositories.base import BaseRepository
 
+SortField = Literal["published_at", "fetched_at", "sentiment_score", "impact_score"]
 _CHUNK = 500
 
 
@@ -66,8 +69,27 @@ class NewsRepository(BaseRepository[NewsArticle]):
         published_to: datetime | None,
         include_duplicates: bool,
         include_sample: bool,
-    ) -> Select[tuple[NewsArticle]]:
-        stmt = select(NewsArticle).join(NewsArticle.source)
+        sentiment: SentimentLabel | None,
+    ) -> tuple[Select[tuple[NewsArticle]], Any]:
+        # Sentiment from the single active model version (at most one row per article).
+        current = (
+            select(
+                SentimentResult.article_id.label("article_id"),
+                SentimentResult.label.label("label"),
+                SentimentResult.sentiment_score.label("sentiment_score"),
+                SentimentResult.impact_score.label("impact_score"),
+            )
+            .join(ModelVersion, ModelVersion.id == SentimentResult.model_version_id)
+            .where(ModelVersion.is_active.is_(True), ModelVersion.task == "sentiment")
+            .subquery()
+        )
+        stmt = (
+            select(NewsArticle)
+            .join(NewsArticle.source)
+            .outerjoin(current, current.c.article_id == NewsArticle.id)
+        )
+        if sentiment:
+            stmt = stmt.where(current.c.label == sentiment)
         if source_slug:
             stmt = stmt.where(NewsSource.slug == source_slug)
         if q:
@@ -85,14 +107,14 @@ class NewsRepository(BaseRepository[NewsArticle]):
             stmt = stmt.where(NewsArticle.duplicate_of_id.is_(None))
         if not include_sample:
             stmt = stmt.where(NewsArticle.is_sample.is_(False))
-        return stmt
+        return stmt, current
 
     async def search(
         self,
         *,
         offset: int,
         limit: int,
-        sort_by: Literal["published_at", "fetched_at"] = "published_at",
+        sort_by: SortField = "published_at",
         descending: bool = True,
         source_slug: str | None = None,
         q: str | None = None,
@@ -100,18 +122,24 @@ class NewsRepository(BaseRepository[NewsArticle]):
         published_to: datetime | None = None,
         include_duplicates: bool = False,
         include_sample: bool = True,
+        sentiment: SentimentLabel | None = None,
     ) -> tuple[Sequence[NewsArticle], int]:
-        base = self._filtered(
+        base, current = self._filtered(
             source_slug=source_slug,
             q=q,
             published_from=published_from,
             published_to=published_to,
             include_duplicates=include_duplicates,
             include_sample=include_sample,
+            sentiment=sentiment,
         )
         total = await self.session.scalar(select(func.count()).select_from(base.subquery()))
-        column = getattr(NewsArticle, sort_by)
-        order = column.desc() if descending else column.asc()
+        if sort_by in ("sentiment_score", "impact_score"):
+            column = current.c[sort_by]
+            order = column.desc().nulls_last() if descending else column.asc().nulls_last()
+        else:
+            column = getattr(NewsArticle, sort_by)
+            order = column.desc() if descending else column.asc()
         stmt = (
             base.options(joinedload(NewsArticle.source))
             .order_by(order, NewsArticle.id.desc())

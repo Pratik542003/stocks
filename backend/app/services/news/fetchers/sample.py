@@ -128,7 +128,11 @@ SAMPLE_ARTICLES: list[dict[str, Any]] = [
 
 
 class SampleFetcher(Fetcher):
-    """Serves the bundled fixtures through the normal ingestion pipeline (no network)."""
+    """Serves the bundled fixtures through the normal ingestion pipeline (no network).
+
+    Articles carry no summary so that sentiment is judged from the headline alone; the
+    explanatory note for each fixture is kept in metadata.
+    """
 
     async def fetch(self, *, since: datetime, until: datetime | None) -> FetchOutput:
         out = FetchOutput()
@@ -140,9 +144,9 @@ class SampleFetcher(Fetcher):
                     title=item["title"],
                     url=item["url"],
                     published_at=parsed[0].astimezone(UTC),
-                    summary=item["summary"],
+                    summary=None,
                     publisher=item["publisher"],
-                    metadata={"sample_labels": item["labels"]},
+                    metadata={"sample_labels": item["labels"], "note": item["summary"]},
                 )
             )
         return out

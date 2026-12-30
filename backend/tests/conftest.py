@@ -22,6 +22,7 @@ def make_settings(**overrides) -> Settings:
         log_json=False,
         log_level="WARNING",
         rate_limit_requests=1000,
+        sentiment_backend="lexicon",  # tests must never download or load FinBERT
     )
     values.update(overrides)
     return Settings(_env_file=None, **values)

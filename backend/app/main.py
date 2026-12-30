@@ -20,6 +20,9 @@ from app.services.news.fetchers.registry import FetcherFactory
 from app.services.news.http_client import PoliteHttpClient
 from app.services.news.ingestion import IngestionService
 from app.services.news.robots import RobotsChecker
+from app.services.sentiment.engine import SentimentEngine
+from app.services.sentiment.scoring import ScoreConfig
+from app.services.sentiment.service import SentimentService
 from app.workers.scheduler import NewsScheduler
 
 logger = logging.getLogger(__name__)
@@ -56,9 +59,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
         )
         scheduler: NewsScheduler | None = None
+        app.state.sentiment_engine = SentimentEngine(settings)
+        app.state.sentiment_service = SentimentService(
+            settings,
+            app.state.sentiment_engine,
+            ScoreConfig.from_overrides(settings.score_config),
+        )
         if settings.scheduler_enabled:
             scheduler = NewsScheduler(
-                app.state.session_factory, app.state.ingestion_service, app.state.redis
+                app.state.session_factory,
+                app.state.ingestion_service,
+                app.state.redis,
+                sentiment=app.state.sentiment_service if settings.sentiment_after_ingest else None,
             )
             await scheduler.start()
 
