@@ -1,7 +1,7 @@
 # Indian Stock Market Intelligence – Backend
 
 AI-powered news, sentiment and market-impact analysis for Indian equities.
-**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring) and Phase 4 (company and sector detection).**
+**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring), Phase 4 (company and sector detection) and Phase 5 (event classification and market impact estimates).**
 
 > Sentiment and impact figures are model-based estimates for research and education. They are not guaranteed outcomes and not investment advice.
 
@@ -13,7 +13,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 | 2 | News fetching and deduplication | ✅ |
 | 3 | FinBERT sentiment | ✅ |
 | 4 | Company and sector detection | ✅ |
-| 5 | Market impact engine | – |
+| 5 | Market impact engine | ✅ |
 | 6 | Market data | – |
 | 7 | Historical validation | – |
 | 8 | Watchlists and alerts | – |
@@ -88,6 +88,8 @@ Set `SECRET_KEY` (32+ random characters) and `APP_ENV=production` for real deplo
 | `ENTITY_NER_MODEL`, `ENTITY_EMBEDDING_MODEL` | `dslim/bert-base-NER`, `sentence-transformers/all-MiniLM-L6-v2` | MIT and Apache-2.0 licensed |
 | `ENTITY_SEMANTIC_THRESHOLD` | `0.38` | Cosine similarity needed for the semantic check to vouch for an ambiguous name |
 | `ENTITY_AFTER_INGEST`, `ENTITY_RUN_LIMIT` | `true`, `200` | Scheduler runs detection after each fetch (before sentiment) |
+| `IMPACT_CONFIG` | `{}` | JSON overrides for impact thresholds and factors, e.g. `{"high": 0.45, "indirect_factor": 0.7}` |
+| `IMPACT_AFTER_INGEST`, `IMPACT_RUN_LIMIT` | `true`, `200` | Scheduler classifies events and assesses impact after each fetch (event embeddings follow `ENTITY_SEMANTIC_BACKEND`) |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | `10`, `20`, `30`, `1800` | PostgreSQL pooling |
 
 ## API conventions (for the React/TypeScript client)
@@ -247,6 +249,62 @@ The sentiment timelines summarise what the *news said* (model-estimated tone); t
 Run the real-model tests with `$env:RUN_ML_TESTS="1"; pytest tests/test_entity_real.py`.
 
 **Beginner notes:** *NER* (named-entity recognition) labels words as organisations, people or places. *Embeddings* turn text into numbers so that similar meanings are close together; *cosine similarity* measures how close (1 = same direction). An *alias* is any other way a company is written. *Precision* is the share of detections that are right; *recall* is the share of real mentions found.
+
+## Event classification and market impact (Phase 5)
+
+This is where the Phase 3 caveat is resolved: **news tone is not market effect**. FinBERT reads "repo rate *reduction*" as negative wording, but a rate cut is generally good for housing and autos. The impact engine therefore works from *what happened* (the event and its variant), not from the tone.
+
+```powershell
+python -m scripts.assess_impact --title "RBI announces repo rate reduction of 25 bps" --source rbi --credibility 0.95
+python -m scripts.assess_impact --title "Brent crude surges 4%" --source rss-markets
+python -m scripts.assess_impact                 # stored articles: classify events, then assess impact
+python -m scripts.assess_impact --redo          # re-assess recent articles (e.g. after sentiment arrived)
+```
+
+**1. Event classification** (21 types plus none; hybrid):
+- *Rules:* word-bounded regex patterns per type, combined as a noisy-OR (title matches count fully, summary half). Source slugs give small priors (e.g. SEBI items lean regulatory) but a prior alone never creates an event.
+- *Embeddings:* the article is compared with each event's description and example headlines (`all-MiniLM-L6-v2`, the same model as Phase 4; money amounts are scrubbed first, because "Rs 500 crore" otherwise makes a film's box office look like an order win). An embedding-only event needs a high score *and* a clear margin over the next event.
+- *Suppressors:* routine items are not decisions (an RBI liquidity *auction* is not a policy decision).
+- Each classification stores the **variant** (what it did: easing / tightening / hold, rising / falling, beat / miss, upgrade / downgrade, escalation, outflow ...), whether the evidence for it was strong, the **magnitude** when the text states it (25 bps, 4%; otherwise never guessed), and whether the news is an **expectation** ("RBI *may* cut"), which lowers confidence. Negations ("does *not* cut") are respected.
+
+**2. Impact estimates** (`stock_impact_assessments`), per article, for sectors and for stocks in the tracked universe:
+
+| Field | Meaning |
+|---|---|
+| `direction` | Bullish, Bearish, Neutral or Mixed: the *expected* effect, from event variant x editable rules |
+| `impact` | Very High, High, Moderate, Low, Negligible, from a numeric `severity_score` = event importance x magnitude x source credibility x how strongly the sector reacts (x relevance for company events). Negligible estimates are not stored |
+| `confidence` | Rule-engine certainty (event confidence x variant certainty x rule trust x credibility, halved-ish when hedged, capped at 0.9). Not a calibrated probability |
+| `time_horizon` | Intraday, 1-3 days, 1 week, 1 month, Long term: an editorial prior per event type |
+| `relation` | `direct` (the stock is named) or `sector` (reached through its sector, with a 0.85 factor) |
+| `evidence` | The steps that produced it (event, variant, magnitude, rule, source credibility) |
+
+Macro events (RBI/Fed policy, rates, inflation, GDP, crude, rupee, FII flows, geopolitics) map to sectors through `app/services/impact/rules.py`: for example crude rising → Aviation Bearish, paints (Asian Paints) Bearish, producers Bullish, oil marketing *Mixed* ("context dependent"), with company overrides (ONGC Bullish, Reliance Mixed). A rate cut → Real Estate Bullish, Autos Bullish, **Banking Mixed** (cheaper funding and loan demand vs margin pressure); NBFC lenders Bullish. Policy events (Budget, government) take their sectors from the article and need a supportive/burdensome stance. Company events (results, orders, ratings, M&A, dividends, leadership) apply to the named companies only: M&A targets Bullish, acquirers Mixed (from word order); results beat/miss; when the variant is unclear the direction falls back to the news tone with lower certainty and says so. Targeted rules (for example "Pharma exporters only") make no sector-wide claim. Edit the rules file and the engine version changes (a hash of the rules), so affected articles are re-assessed automatically.
+
+The `GET /api/v1/impact/rules` endpoint lists every rule with its rationale. Thresholds and factors are configurable (`IMPACT_CONFIG`) and tested.
+
+**API**
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/impact/analyze` | Headline (+ optional summary, source) → event, tone, impact in the shape of the brief's example (`impact_level`, `affected_sectors`, `affected_stocks`, `time_horizon`, `is_illustrative`), plus a `tone_note` when wording and effect disagree. Login required; nothing stored |
+| `POST /api/v1/impact/run` | Classify events and assess impact for stored articles (superuser; `redo` to refresh) |
+| `GET /api/v1/impact/rules` | The editable rules and rationales |
+| `GET /api/v1/events`, `GET /api/v1/events/types` | Classified events (filter by type); the catalogue with variants, importance and horizon |
+| `GET /api/v1/stocks/{ticker}/impact`, `GET /api/v1/sectors/{sector}/impact` | Recent estimates with the article's headline and tone alongside |
+| `GET /api/v1/news`, `/news/{id}` | Now include `event_type`, `event_variant`, `impact_level`, `affected_sectors`; the detail adds the full `impact` analysis |
+
+`event_importance` is now a real factor in the Phase 3 scores (an RBI decision outweighs an IPO headline). Run the scheduler or `scripts.assess_impact` after sentiment; pipeline order is entities → events → sentiment → impact.
+
+**Limits to know (read before trusting any number)**
+
+- **These are rule-based expectations, not forecasts.** The rules are textbook relationships written by hand; they are not learned from price data and are not yet validated. Phase 7 backtests how often they held. "Historical reaction" remains an unavailable scoring factor until then.
+- **Evidence of quality is thin.** Rules were tuned while looking at a 14-article fixture set and a 26-headline hand-written dev set (the hybrid found 19 of 20 events, ignored all 6 non-market headlines, but several of its rules were improved after seeing those probes). On 169 live articles I reviewed the labels by eye and fixed what I found (liquidity auctions, "Investors" read as buying, spurious estimates for regulator notices); that is a manual review, not a measured accuracy.
+- Direction needs a recognised variant. Headlines without cue words ("Fed minutes released") yield an event but no direction, and the response says so in `notes`.
+- Estimates for the tracked companies reach them through sector rules, so one macro article creates many rows (capped at 40). Sector-level rows are usually more meaningful than any single stock row.
+- `severity` blends editorial priors (importance, strength); `Low` and `Negligible` mean "rules say small", not "measured small". Dividend and leadership news usually falls below the floor.
+- English only; titles plus the first 400 characters of the summary.
+
+**Beginner notes:** *Variant* is what the event actually did (a cut vs a hike changes everything). *Noisy-OR* combines independent hints so that more agreeing evidence raises confidence without exceeding 1. *Severity* here is a rule-based size of the expected reaction. *Hedged* news ("may", "likely", "ahead of") is an expectation rather than a fact. A *prior* is a starting belief you set by hand, which data should later confirm or correct.
 
 ## Architecture (Phase 1)
 

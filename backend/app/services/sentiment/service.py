@@ -10,6 +10,7 @@ from app.core.timeutils import utc_now
 from app.models.analysis import ModelVersion, SentimentResult
 from app.models.news import NewsArticle
 from app.repositories.entities import EntityRepository
+from app.repositories.impact import ImpactRepository
 from app.repositories.model_versions import activate_model_version
 from app.repositories.sentiment import SentimentRepository
 from app.services.sentiment.engine import SentimentEngine
@@ -84,6 +85,7 @@ class SentimentService:
         )
         dup_counts = await repo.duplicate_counts([a.id for a, _ in chunk])
         relevance = await EntityRepository(session).universe_relevance([a.id for a, _ in chunk])
+        importance = await ImpactRepository(session).event_importance([a.id for a, _ in chunk])
         now = utc_now()
         results: list[SentimentResult] = []
         for (article, credibility), pred in zip(chunk, predictions, strict=True):
@@ -98,6 +100,7 @@ class SentimentService:
                     is_duplicate=article.duplicate_of_id is not None,
                     duplicate_count=dup_counts.get(article.id, 0),
                     company_relevance=relevance.get(article.id),
+                    event_importance=importance.get(article.id),
                 ),
                 self.config,
             )
@@ -141,6 +144,7 @@ class SentimentService:
         rows = await repo.results_for_rescore(limit)
         dup_counts = await repo.duplicate_counts([a.id for _, a, _ in rows])
         relevance = await EntityRepository(session).universe_relevance([a.id for _, a, _ in rows])
+        importance = await ImpactRepository(session).event_importance([a.id for _, a, _ in rows])
         now = utc_now()
         for result, article, credibility in rows:
             score = compute_score(
@@ -154,6 +158,7 @@ class SentimentService:
                     is_duplicate=article.duplicate_of_id is not None,
                     duplicate_count=dup_counts.get(article.id, 0),
                     company_relevance=relevance.get(article.id),
+                    event_importance=importance.get(article.id),
                 ),
                 self.config,
             )

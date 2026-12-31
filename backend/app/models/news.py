@@ -76,6 +76,15 @@ class NewsArticle(TimestampMixin, Base):
     entities_model_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("model_versions.id", ondelete="SET NULL"), index=True
     )
+    # Event classification and impact assessment stages (each records the version that ran).
+    events_analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    events_model_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("model_versions.id", ondelete="SET NULL"), index=True
+    )
+    impact_analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    impact_model_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("model_versions.id", ondelete="SET NULL"), index=True
+    )
 
     source: Mapped[NewsSource] = relationship(back_populates="articles")
     duplicate_of: Mapped["NewsArticle | None"] = relationship(remote_side=[id])

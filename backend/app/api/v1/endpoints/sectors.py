@@ -3,12 +3,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import DbSession
+from app.api.deps import DbSession, Pagination
+from app.api.v1.serializers import assessment_items
 from app.core.exceptions import NotFoundError
 from app.core.timeutils import utc_now
 from app.repositories.entities import EntityRepository
-from app.schemas.common import ErrorResponse
-from app.schemas.entities import SectorRead, SentimentTimeline
+from app.repositories.impact import ImpactRepository
+from app.schemas.common import ErrorResponse, Page
+from app.schemas.entities import AssessmentItem, SectorRead, SentimentTimeline
 from app.services.sentiment.aggregate import build_timeline
 
 router = APIRouter(prefix="/sectors", tags=["Sectors"])
@@ -53,3 +55,26 @@ async def sector_sentiment(
     rows = await repo.sentiment_rows_for_sector(found.id, utc_now() - timedelta(days=days), min_score)
     return build_timeline(rows, subject_type="sector", subject=found.name, window_days=days,
                           min_relevance=min_score)  # fmt: skip
+
+
+@router.get(
+    "/{sector}/impact",
+    response_model=Page[AssessmentItem],
+    summary="Estimated impact of recent news on a sector",
+    description="Sector-level rule-based *estimates*, newest first. `direction` is the expected effect, "
+    "which can differ from the news tone in `sentiment`. Not a forecast.",
+    responses={404: {"model": ErrorResponse}},
+)
+async def sector_impact(
+    sector: str,
+    session: DbSession,
+    pagination: Pagination,
+    days: Annotated[int, Query(ge=1, le=365)] = 30,
+) -> Page[AssessmentItem]:
+    found = await EntityRepository(session).get_sector(sector)
+    if found is None:
+        raise NotFoundError(f"Unknown sector '{sector}'")
+    rows, total = await ImpactRepository(session).assessments_for_sector(
+        found.id, since=utc_now() - timedelta(days=days), offset=pagination.offset, limit=pagination.page_size
+    )
+    return Page.build(await assessment_items(session, rows), total, pagination)

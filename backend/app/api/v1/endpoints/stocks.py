@@ -4,14 +4,16 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 
 from app.api.deps import DbSession, Pagination
-from app.api.v1.serializers import article_reads
+from app.api.v1.serializers import article_reads, assessment_items
 from app.core.exceptions import NotFoundError
 from app.core.timeutils import utc_now
 from app.models.market import Company
 from app.repositories.entities import EntityRepository
+from app.repositories.impact import ImpactRepository
 from app.schemas.common import ErrorResponse, Page
 from app.schemas.entities import (
     AliasRead,
+    AssessmentItem,
     SectorBrief,
     SentimentTimeline,
     StockDetail,
@@ -103,6 +105,29 @@ async def stock_news(
         for read, (_, m) in zip(reads, rows, strict=True)
     ]
     return Page.build(items, total, pagination)
+
+
+@router.get(
+    "/{ticker}/impact",
+    response_model=Page[AssessmentItem],
+    summary="Estimated impact of recent news on a stock",
+    description="Each item is a rule-based *estimate* for one article (direct mention or via the "
+    "stock's sector), newest first. `direction` is the expected effect, which can differ from the "
+    "news tone shown in `sentiment`. Not a price forecast.",
+    responses=_404,
+)
+async def stock_impact(
+    ticker: str,
+    session: DbSession,
+    pagination: Pagination,
+    days: Annotated[int, Query(ge=1, le=365)] = 30,
+) -> Page[AssessmentItem]:
+    company = await _company_or_404(session, ticker)
+    since = utc_now() - timedelta(days=days)
+    rows, total = await ImpactRepository(session).assessments_for_company(
+        company.id, since=since, offset=pagination.offset, limit=pagination.page_size
+    )
+    return Page.build(await assessment_items(session, rows), total, pagination)
 
 
 @router.get(

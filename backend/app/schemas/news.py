@@ -3,9 +3,10 @@ from typing import Annotated, Literal
 
 from pydantic import Field, computed_field
 
-from app.models.enums import SourceType
+from app.models.enums import EventType, ImpactLevel, SourceType
 from app.schemas.common import APIModel, UTCDatetime
 from app.schemas.entity_base import DetectedCompany, DetectedSector
+from app.schemas.impact import ImpactAnalysisRead
 from app.schemas.sentiment import SentimentDetail, SentimentSummary
 
 
@@ -46,6 +47,11 @@ class NewsArticleRead(APIModel):
     # Tracked-universe companies and sectors detected in the article (empty until analysed).
     companies: list[DetectedCompany] = []
     sectors: list[DetectedSector] = []
+    # Primary event and the strongest estimated impact (null until analysed; estimates, not facts).
+    event_type: EventType | None = None
+    event_variant: str | None = None
+    impact_level: ImpactLevel | None = None
+    affected_sectors: list[str] = []
 
     raw_metadata: Annotated[dict, Field(exclude=True)]
 
@@ -64,6 +70,7 @@ class NewsArticleRead(APIModel):
 class NewsArticleDetail(NewsArticleRead):
     content: str | None
     sentiment: SentimentDetail | None = None
+    impact: ImpactAnalysisRead | None = None
 
 
 class IngestRequest(APIModel):

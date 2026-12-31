@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.database.session import session_scope
 from app.repositories.news import NewsRepository
 from app.services.entity_detection.service import EntityService
+from app.services.impact.service import EventService, ImpactService
 from app.services.news.ingestion import IngestionService
 from app.services.sentiment.service import SentimentService
 
@@ -31,12 +32,16 @@ class NewsScheduler:
         redis: Redis | None,
         sentiment: SentimentService | None = None,
         entities: EntityService | None = None,
+        events: EventService | None = None,
+        impact: ImpactService | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.service = service
         self.redis = redis
         self.sentiment = sentiment
         self.entities = entities
+        self.events = events
+        self.impact = impact
         self.scheduler = AsyncIOScheduler(timezone="UTC")
 
     async def start(self) -> None:
@@ -82,17 +87,17 @@ class NewsScheduler:
             logger.exception("scheduled ingestion failed", extra={"source": slug})
             return
         # Each stage has its own transaction, so an ML failure never rolls back ingested articles.
-        # Entities run before sentiment so scores can use company/sector relevance.
-        if self.entities is not None:
-            try:
-                async for session in session_scope(self.session_factory):
-                    await self.entities.analyze_pending(session)
-            except Exception:
-                logger.exception("scheduled entity detection failed", extra={"source": slug})
-        if self.sentiment is None:
+        # Order matters: entities and events feed the scores; impact needs entities, events and tone.
+        await self._stage("entity detection", self.entities, slug)
+        await self._stage("event classification", self.events, slug)
+        await self._stage("sentiment analysis", self.sentiment, slug)
+        await self._stage("impact assessment", self.impact, slug)
+
+    async def _stage(self, label: str, service, slug: str) -> None:  # type: ignore[no-untyped-def]
+        if service is None:
             return
         try:
             async for session in session_scope(self.session_factory):
-                await self.sentiment.analyze_pending(session)
+                await service.analyze_pending(session)
         except Exception:
-            logger.exception("scheduled sentiment analysis failed", extra={"source": slug})
+            logger.exception(f"scheduled {label} failed", extra={"source": slug})

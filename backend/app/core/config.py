@@ -89,6 +89,13 @@ class Settings(BaseSettings):
     entity_after_ingest: bool = True  # scheduler: detect entities after each fetch
     entity_run_limit: int = Field(200, ge=1)
 
+    # --- Event classification and impact assessment ---
+    # Event embeddings follow ENTITY_SEMANTIC_BACKEND (the same embedding model is reused).
+    # Overrides for impact thresholds/weights, e.g. {"high": 0.45, "indirect_factor": 0.7}.
+    impact_config: dict[str, Any] = {}
+    impact_after_ingest: bool = True  # scheduler: classify events and assess impact after each fetch
+    impact_run_limit: int = Field(200, ge=1)
+
     @field_validator("newsapi_key", "finbert_revision", "torch_num_threads", mode="before")
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:

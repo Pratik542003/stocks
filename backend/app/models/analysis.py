@@ -89,6 +89,13 @@ class EventClassification(TimestampMixin, Base):
     method: Mapped[ClassificationMethod] = mapped_column(enum_column(ClassificationMethod))
     is_primary: Mapped[bool] = mapped_column(Boolean, default=True)
     matched_keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # What the event did, e.g. "easing" for a rate cut, "rising" for crude. Drives impact direction.
+    variant: Mapped[str | None] = mapped_column(String(40))
+    variant_certain: Mapped[bool] = mapped_column(Boolean, default=False)
+    magnitude: Mapped[float | None] = mapped_column(Float)  # 0..1 size of the move when stated in the text
+    is_hedged: Mapped[bool] = mapped_column(Boolean, default=False)  # reported as expectation, not fact
+    rule_score: Mapped[float | None] = mapped_column(Float)
+    ml_score: Mapped[float | None] = mapped_column(Float)
     model_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("model_versions.id", ondelete="SET NULL")
     )
@@ -119,10 +126,17 @@ class StockImpactAssessment(TimestampMixin, Base):
     relevance_score: Mapped[float | None] = mapped_column(Float)
     reasoning: Mapped[str] = mapped_column(Text)
     is_estimate: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The event that produced this estimate, how the stock/sector is linked to it
+    # ("direct": named in the news; "sector": reached through its sector), the numeric
+    # severity behind impact_level, and the rule steps that led here.
+    event_type: Mapped[EventType | None] = mapped_column(enum_column(EventType))
+    relation: Mapped[str] = mapped_column(String(20), default="direct")
+    severity_score: Mapped[float | None] = mapped_column(Float)
+    evidence: Mapped[list[str]] = mapped_column(JSON, default=list)
     model_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("model_versions.id", ondelete="SET NULL")
     )
 
     article: Mapped[NewsArticle] = relationship()
-    company: Mapped[Company | None] = relationship()
-    sector: Mapped[Sector | None] = relationship()
+    company: Mapped[Company | None] = relationship(lazy="selectin")
+    sector: Mapped[Sector | None] = relationship(lazy="selectin")

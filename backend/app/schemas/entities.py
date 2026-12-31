@@ -4,7 +4,8 @@ from pydantic import Field
 
 from app.models.enums import MentionType, SentimentLabel
 from app.schemas.common import APIModel, UTCDatetime
-from app.schemas.entity_base import DetectedCompany, DetectedSector
+from app.schemas.entity_base import DetectedCompany, DetectedSector  # noqa: F401
+from app.schemas.impact import AssessmentRead
 from app.schemas.news import NewsArticleRead
 from app.schemas.sentiment import SENTIMENT_NOTE
 
@@ -85,6 +86,17 @@ class EntityRunResult(APIModel):
 class StockNewsItem(NewsArticleRead):
     relevance: float
     match_type: MentionType
+
+
+class AssessmentItem(AssessmentRead):
+    """One estimate for one article, with the article's identity and its tone alongside."""
+
+    article_id: int
+    headline: str
+    published_at: UTCDatetime
+    source: str
+    event_variant: str | None = None
+    sentiment: SentimentLabel | None = Field(None, description="Tone of the wording; may differ from `direction`")
 
 
 class DailySentiment(APIModel):
