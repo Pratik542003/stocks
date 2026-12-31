@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
     auth,
+    backtest,
     entities,
     events,
     health,
@@ -24,3 +25,4 @@ api_router.include_router(impact.router)
 api_router.include_router(stocks.router)
 api_router.include_router(sectors.router)
 api_router.include_router(market.router)
+api_router.include_router(backtest.router)

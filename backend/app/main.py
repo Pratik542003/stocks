@@ -15,6 +15,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.core.rate_limit import InMemoryRateLimiter, RateLimitMiddleware, RedisRateLimiter
 from app.core.redis import create_redis
 from app.database.session import create_engine, create_session_factory
+from app.services.backtesting.service import BacktestService
 from app.services.entity_detection.service import EntityService
 from app.services.impact.engine import ImpactConfig
 from app.services.impact.service import EventService, ImpactService
@@ -79,6 +80,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sentiment=app.state.sentiment_engine,
         )
         app.state.market_service = MarketDataService(settings)
+        app.state.backtest_service = BacktestService(
+            settings, app.state.session_factory, app.state.market_service
+        )
+        try:
+            if await app.state.backtest_service.recover_interrupted():
+                logger.warning("marked interrupted backtest runs as failed")
+        except Exception:  # schema not migrated yet; the health check will show it
+            logger.warning("could not check for interrupted backtests", exc_info=True)
         if settings.scheduler_enabled:
             scheduler = NewsScheduler(
                 app.state.session_factory,
@@ -109,6 +118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if scheduler:
                 await scheduler.shutdown()
+            await app.state.backtest_service.shutdown()
             await http.aclose()
             if app.state.redis:
                 await app.state.redis.aclose()

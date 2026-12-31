@@ -7,7 +7,7 @@ from app.models.analysis import (
     SentimentResult,
     StockImpactAssessment,
 )
-from app.models.backtest import BacktestResult
+from app.models.backtest import BacktestResult, BacktestRun
 from app.models.entities import ArticleCompanyMention, ArticleSectorTag
 from app.models.market import (
     Company,
@@ -25,6 +25,7 @@ __all__ = [
     "ArticleCompanyMention",
     "ArticleSectorTag",
     "BacktestResult",
+    "BacktestRun",
     "Base",
     "Company",
     "CompanyAlias",

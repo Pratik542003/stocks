@@ -1,7 +1,7 @@
 # Indian Stock Market Intelligence – Backend
 
 AI-powered news, sentiment and market-impact analysis for Indian equities.
-**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring), Phase 4 (company and sector detection), Phase 5 (event classification and market impact estimates) and Phase 6 (stock market data).**
+**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring), Phase 4 (company and sector detection), Phase 5 (event classification and market impact estimates), Phase 6 (stock market data) and Phase 7 (historical impact validation).**
 
 > Sentiment and impact figures are model-based estimates for research and education. They are not guaranteed outcomes and not investment advice.
 
@@ -15,7 +15,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 | 4 | Company and sector detection | ✅ |
 | 5 | Market impact engine | ✅ |
 | 6 | Market data | ✅ |
-| 7 | Historical validation | – |
+| 7 | Historical validation | ✅ |
 | 8 | Watchlists and alerts | – |
 | 9 | Frontend integration | – |
 | 10 | Testing, Docker, deployment | – |
@@ -357,6 +357,64 @@ Offline demo without internet: `MARKET_PROVIDER=sample` generates a deterministi
 - Breadth and movers use the tracked 59 stocks, not the whole exchange. `/market/overview` loads one query per index, which is fine at this size.
 
 **Beginner notes:** *OHLCV* = open, high, low, close, volume for a period. *Adjusted close* corrects past prices for dividends and splits so returns are comparable. *Delayed* means the quote is minutes old, not live. *Trading session* is one day the exchange was open; "21 sessions" is roughly a month. *Breadth* counts how many stocks rose versus fell: a rally in few stocks looks different from a broad one. *Look-ahead bias* is using information that was not yet available at the time (for example a bar still forming); it makes backtests look better than reality, which is why partial bars are flagged.
+
+## Historical impact validation (Phase 7)
+
+Phases 3-5 produce *estimates*; Phase 6 stores *observed* prices. Phase 7 lines them up: after each article was published, how did the stock actually move, and did the estimated direction match? It is a measurement of association, **not** proof that the news caused the move.
+
+```powershell
+alembic upgrade head                        # migration 0006: backtest_runs + result grouping columns
+python -m scripts.run_backtest              # needs stored estimates (assess_impact) and prices (fetch_prices)
+python -m scripts.run_backtest --horizons 1d 5d --since 2026-10-01 --groups overall event_type sentiment
+python -m scripts.run_backtest --target sector                # validate sector estimates against sector indices
+python -m scripts.run_backtest --reaction-base previous_close # include the overnight gap
+python -m scripts.fetch_prices --interval 15m --days 30       # optional: enables the 15m / 1h horizons
+```
+
+**What is measured.** For every stored estimate (excluding duplicate coverage and, by default, `[SAMPLE]` fixtures): stock return, benchmark return (NIFTY 50 by default) over the *identical* window, and **abnormal return = stock return - benchmark return**. Horizons: 15 minutes, 1 hour (need intraday bars), and 1, 3, 5, 20 trading days. Windows whose prices are not yet available are skipped and counted (`horizon_not_elapsed`, `missing_bar`, `intraday_unavailable`), never estimated.
+
+**How look-ahead bias is prevented** (`app/services/backtesting/windows.py`, covered by tests):
+
+| News arrived... | Entry price | Why |
+|---|---|---|
+| before the open, after the close, on a weekend or holiday (`next_open`) | the next session's **opening** price | the first price anyone could trade; "1 day" = that whole session |
+| during a session, intraday bars stored (`intraday`) | **open of the first 15-minute bar** starting at or after publication | nothing before the news is used |
+| during a session, daily bars only (`session_close`) | that session's **close**; "1 day" = the next session | the move earlier that day may already include the reaction, so the news-day move is deliberately not measured |
+
+- "k trading days" = through the close of the k-th session that opens at or after the entry time, using the exchange calendar (holidays, weekends).
+- Date-only items (e.g. SEBI circulars have no time of day) count as published at 23:59 IST.
+- Only **final** bars are used, so a still-forming bar can never leak into a result; future price changes provably do not alter earlier horizons (tested).
+- "Meaningful move" thresholds use the volatility of the stock's *daily abnormal returns over the 60 sessions before entry*.
+- `reaction_base=previous_close` is the standard event-study alternative for after-hours news: it measures from the last price *before* the news, so it includes the overnight gap (not tradeable, but shows the total reaction). The default `open` is the conservative, tradeable choice.
+- `latency_minutes` delays the earliest action after publication.
+
+**Metrics** (every row: a horizon x a group; groups are `overall`, `event_type`, `sentiment`, `direction`, `impact_level`, `relation`, `entry_basis`):
+
+| Metric | Meaning |
+|---|---|
+| average return / benchmark / abnormal return (and medians) | in percent |
+| `directional_accuracy` | share of news days on which the Bullish/Bearish estimate matched the sign of the abnormal return. Neutral/Mixed estimates and exact-zero moves are not scored. For `sentiment` groups it scores the news *tone* (Positive = up), which tests the Phase 3 caveat that tone is not impact |
+| 95% interval and p-value | Wilson interval and exact binomial test against a coin flip |
+| `false_positive_rate` | of the *flagged* calls (Bullish/Bearish at Moderate impact or above), the share with **no meaningful move in the predicted direction** (move smaller than 1 sigma, or the opposite way). Reported with `chance_false_positive_rate`, what a coin-flip direction would give (about 0.88 on real data): only a rate clearly below that means the calls carry information. (Strictly this is a false discovery rate; there are no non-flagged "negatives" to compute a classical FPR from.) |
+| `reliability` | `sufficient` only with at least `min_sample` (30) **news days** |
+
+Accuracy counts each *news day* once, not each stock or article: ten stocks reacting to one RBI announcement, or three headlines about the same day, are one piece of evidence. Early on I counted per article and the sector check looked "significant" (p = 0.00); counting per news day made it p = 0.15, which is why the day is the unit.
+
+**API**: `POST /api/v1/backtest/run` (superuser; background by default, `wait=true` inline; refuses synthetic prices unless `allow_synthetic`), `GET /api/v1/backtest/results?run_id=&horizon=&group_type=` (latest completed run by default), `GET /api/v1/backtest/runs`. Each run stores its exact parameters, price provider, skip counts per horizon and a few worked examples (best hits and misses at 1 day) so a human can sanity-check the arithmetic. Interrupted runs are marked failed at startup.
+
+**What the first real run showed (67 articles, ~1,100 stock estimates, Oct-Dec 2026, free Yahoo prices).** Everything is `insufficient`: the stored news falls on only 12-13 distinct news days. Directional accuracy was 0.55-0.66 with 95% intervals spanning 0.3-0.9, and p-values 0.4-1.0, so these data neither support nor contradict the rules. Flagged-call false-positive rates (0.95-1.0) sit slightly above the coin-flip baseline (0.87-0.88). To get a meaningful answer you need months of news ingested continuously (or a longer GDELT backfill) so that each group has dozens of news days. I did not tune any rule against these numbers.
+
+**Limits to know**
+
+- **Not causal.** Other news, market-wide moves and noise all move prices. Abnormal return only removes the benchmark's move (a simple market adjustment, not a full factor model).
+- **Small samples dominate.** Read `reliability`, the interval and the news-day count before the percentages. Many groups (single event types) have a handful of days.
+- **Overlapping windows.** A stock with several articles in a week gives overlapping, dependent observations; the day-level unit softens but does not remove this.
+- **Provider data issues carry through** (gaps, unadjusted corporate actions; see Phase 6). Extreme moves are not excluded, so means can be dragged by a single event; medians are stored too.
+- **In-sample caution.** The impact rules were hand-written and tuned on small sets, not on these prices. If you tune rules on a backtest, validate on news published *after* the tuning.
+- Free intraday history is about 60 days, so 15m / 1h results only cover recent news.
+- Sector validation covers the 8 sectors that have a free index; estimates for other sectors are counted as `no_target_prices`.
+
+**Beginner notes:** *Abnormal return* is what the stock did beyond what the whole market did. *Look-ahead bias* is peeking at information that did not exist yet; it makes any system look smarter than it was. *Confidence interval*: the range the true hit rate plausibly lies in; if it includes 50% the result is indistinguishable from guessing. *p-value*: how surprising the result would be if the system were a coin flip (small = surprising). *Clustering*: observations that share a cause (the same day or story) count as one, otherwise the sample looks larger than it is.
 
 ## Architecture (Phase 1)
 
