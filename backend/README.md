@@ -1,7 +1,7 @@
 # Indian Stock Market Intelligence – Backend
 
 AI-powered news, sentiment and market-impact analysis for Indian equities.
-**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication) and Phase 3 (FinBERT sentiment and scoring).**
+**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring) and Phase 4 (company and sector detection).**
 
 > Sentiment and impact figures are model-based estimates for research and education. They are not guaranteed outcomes and not investment advice.
 
@@ -12,7 +12,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 | 1 | FastAPI setup and database | ✅ |
 | 2 | News fetching and deduplication | ✅ |
 | 3 | FinBERT sentiment | ✅ |
-| 4 | Company and sector detection | – |
+| 4 | Company and sector detection | ✅ |
 | 5 | Market impact engine | – |
 | 6 | Market data | – |
 | 7 | Historical validation | – |
@@ -32,7 +32,7 @@ pip install -r requirements-dev.txt
 
 # Optional: copy the variables below into a .env file to override defaults
 alembic upgrade head              # creates the SQLite schema
-python -m scripts.seed_reference_data   # sectors, indices, sources, 10 starter companies
+python -m scripts.seed_reference_data   # sectors, indices, sources, the 59-company NIFTY 50 / NIFTY Bank / SENSEX universe
 uvicorn app.main:app --reload
 ```
 
@@ -84,6 +84,10 @@ Set `SECRET_KEY` (32+ random characters) and `APP_ENV=production` for real deplo
 | `SENTIMENT_SUMMARY_CHARS` | `300` | Characters of the summary added to the headline (0 = headline only) |
 | `SENTIMENT_AFTER_INGEST`, `SENTIMENT_RUN_LIMIT` | `true`, `200` | Scheduler analyses new articles after each fetch |
 | `SCORE_CONFIG` | `{}` | JSON overrides for scoring weights, e.g. `{"recency_half_life_hours": 12, "impact_weights": {"recency": 0.3}}` |
+| `ENTITY_NER_BACKEND`, `ENTITY_SEMANTIC_BACKEND` | `auto`, `auto` | `auto` turns each optional model on when installed and falls back to dictionary-only detection if it cannot load; set `none` to disable, or name the backend to make failures errors |
+| `ENTITY_NER_MODEL`, `ENTITY_EMBEDDING_MODEL` | `dslim/bert-base-NER`, `sentence-transformers/all-MiniLM-L6-v2` | MIT and Apache-2.0 licensed |
+| `ENTITY_SEMANTIC_THRESHOLD` | `0.38` | Cosine similarity needed for the semantic check to vouch for an ambiguous name |
+| `ENTITY_AFTER_INGEST`, `ENTITY_RUN_LIMIT` | `true`, `200` | Scheduler runs detection after each fetch (before sentiment) |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | `10`, `20`, `30`, `1800` | PostgreSQL pooling |
 
 ## API conventions (for the React/TypeScript client)
@@ -186,6 +190,63 @@ Each result has the label, `confidence`, the three probabilities, an `explanatio
 Run the real-model tests with `$env:RUN_ML_TESTS="1"; pytest tests/test_finbert_real.py` (they are skipped by default).
 
 **Beginner notes:** *FinBERT* is a language model (BERT) further trained on financial text. *Softmax* turns the model's raw outputs into three probabilities that add up to 1. *Batching* classifies many texts in one pass, which is faster on a CPU. *Half-life* means the recency weight halves every 24 hours.
+
+## Company and sector detection (Phase 4)
+
+**Scope: only the NIFTY 50, NIFTY Bank and SENSEX companies.** A company in more than one index is stored and counted **once** (5 NIFTY Bank members are also in NIFTY 50, and all 30 SENSEX members are in NIFTY 50 as of the snapshot), so the universe is **59 unique companies**. Each row carries `in_nifty50`, `in_niftybank` and `in_sensex` flags. Companies outside the universe (e.g. Wipro) are deliberately ignored. A company that leaves the universe is deactivated by the seed, never deleted.
+
+| Index | Source | Notes |
+|---|---|---|
+| NIFTY 50, NIFTY Bank | NSE Indices constituent files | Official; include ISIN and industry |
+| SENSEX | Wikipedia "List of BSE SENSEX companies" via the MediaWiki API | BSE blocks automated access (HTTP 403), so this is a **secondary source; verify it against BSE**. You can supply your own list with `--sensex-csv` (columns `Symbol`, `BSE Code`) |
+
+The bundled snapshot (`app/services/entity_detection/universe_snapshot.py`, as of 2026-12-30) works offline. Index membership changes, so refresh it from time to time: `python -m scripts.refresh_universe`, review the diff, then `python -m scripts.seed_reference_data`. Note that Tata Motors is now `TMPV` (Tata Motors Passenger Vehicles) in the index; "Tata Motors" is kept as a lower-confidence former name that maps to it.
+
+```powershell
+python -m scripts.seed_reference_data                       # 19 sectors, 59 companies, ~220 aliases
+python -m scripts.detect_entities --title "Larsen & Toubro secures new orders"
+python -m scripts.detect_entities --title "Lt Governor inaugurates metro line"   # shows why it is rejected
+python -m scripts.detect_entities                           # stored articles not yet analysed
+```
+
+**How a company is detected** (every layer is explained in the `evidence` and `rejected` lists):
+
+1. *Dictionary matching* of full names, tickers, abbreviations, brands, subsidiaries ("Jio Platforms" → Reliance), former names and group names ("Tata Group" → four companies, weakly), longest match first, with no overlaps.
+2. *Casing rules.* Tickers and abbreviations must be upper-case: "Lt Governor" is not `LT`. Upper-case headlines cannot use casing, so ambiguous names then need context.
+3. *Context rules for ambiguous names* (Titan, Trent, Eternal, IndiGo, Reliance, ITC, LT, BSE ...): accepted only with strong evidence (the full company name elsewhere in the text, or an exchange prefix such as "NSE: ITC") or a company-flavoured word nearby (shares, results, Q3 ...) or high semantic similarity. Blocker words stop "BSE Sensex", "SBI Cards", "ITC Hotels" and "at BSE" (venue). Exchange names are stricter: market-wide words such as "Nifty" do not count.
+4. *NER* (`dslim/bert-base-NER`) is **evidence, never a decision**: a person/place tag vetoes an ambiguous match ("Trent Alexander-Arnold"); an organisation tag only adds support (NER calls "Titan submarine" an organisation). It also resolves misspelled names by near-match, but only on the distinctive words, so "Small Finance Banks" never becomes AU Small Finance Bank.
+5. *Semantic similarity* (`all-MiniLM-L6-v2` embeddings of the article vs a short company profile) can vouch for an ambiguous name that has no cue word. Threshold 0.38, calibrated on about 20 real sentences (genuine uses scored 0.40–0.65, everyday uses 0.04–0.35); a small sample, so tune `ENTITY_SEMANTIC_THRESHOLD`.
+
+**Scores per mention:** `confidence` is our belief that the text refers to the company (name 0.90, ticker 0.85, former name or subsidiary 0.70, group 0.50, near-match 0.65). `relevance` is how central it is: confidence × position (title 1.0, summary only 0.65) × frequency, diluted for list-style stories ("top gainers: ..."). Neither is a probability.
+
+**Sectors.** The 16 sectors from the brief plus 3 that index members need (Consumer Durables, Consumer Services & Retail, Cement & Construction Materials; e.g. Asian Paints, Titan, Eternal, UltraTech). Company → sector comes from NSE's industry with documented overrides (banks = NIFTY Bank members, BEL → Defence, IndiGo → Aviation, Coal India → Energy, hospitals → Pharma). An article's sectors come from its companies, from keyword rules and from semantic similarity, each with evidence. Keyword rules prefer precision (bare "bank" is not a signal because of "Bank of England"). Sector tags say what an article is *about*, not how it will affect the sector; that is Phase 5.
+
+**Scoring link.** Relevance now feeds the `company_relevance` factor of the Phase 3 scores. An article where nothing was detected stays "unknown" rather than 0, because macro news names no company yet may matter to many. Run `python -m scripts.analyze_sentiment --rescore` after detection to refresh stored scores.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/stocks` | The 59 stocks. Filters: `q`, `sector`, `index` (NIFTY50, NIFTYBANK, SENSEX) |
+| `GET /api/v1/stocks/{ticker}` | One stock with all aliases |
+| `GET /api/v1/stocks/{ticker}/news` | News mentioning it, with `relevance` and `match_type` |
+| `GET /api/v1/stocks/{ticker}/sentiment` | Relevance-weighted sentiment of the news over `days`, by IST day |
+| `GET /api/v1/sectors`, `GET /api/v1/sectors/{sector}/sentiment` | Sectors with counts; sector news-sentiment timeline |
+| `GET /api/v1/news` | Now includes `companies` and `sectors` per article; filters `ticker`, `sector`, `min_relevance` |
+| `POST /api/v1/entities/analyze` | Ad-hoc text → companies, sectors, evidence and **rejected candidates with reasons** (login required) |
+| `POST /api/v1/entities/run` | Detect in stored articles (superuser) |
+
+The sentiment timelines summarise what the *news said* (model-estimated tone); they say nothing about price movement. The scheduler now runs ingest → entities → sentiment.
+
+**Limits to know**
+
+- Precision is favoured over recall: an ambiguous mention without context is skipped, and only the 59 companies are known. Misspellings are caught only when NER is on.
+- Detection runs on the title plus the summary (up to 1,200 characters), not full article text.
+- "HDFC" on its own is not matched (it could mean the bank, HDFC Life or HDFC AMC). Group mentions ("Tata Group") are weak signals.
+- `ProsusAI/finbert` is non-commercial (see Phase 3). The NER (MIT) and embedding (Apache-2.0) models are permissively licensed; they add about 520 MB of downloads. With both set to `none`, detection is dictionary-only and fast.
+- On live news (269 articles, real models), reviewing every detection found two false-positive patterns (BSE as a trading venue, a generic bank category near-matching AU Small Finance Bank); both are fixed and have regression tests. This was a manual review, not a measured accuracy.
+
+Run the real-model tests with `$env:RUN_ML_TESTS="1"; pytest tests/test_entity_real.py`.
+
+**Beginner notes:** *NER* (named-entity recognition) labels words as organisations, people or places. *Embeddings* turn text into numbers so that similar meanings are close together; *cosine similarity* measures how close (1 = same direction). An *alias* is any other way a company is written. *Precision* is the share of detections that are right; *recall* is the share of real mentions found.
 
 ## Architecture (Phase 1)
 

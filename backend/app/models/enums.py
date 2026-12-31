@@ -78,6 +78,17 @@ class AliasType(enum.StrEnum):
     BRAND = "brand"
     SUBSIDIARY = "subsidiary"
     FORMER_NAME = "former_name"
+    GROUP = "group"  # a business group (e.g. "Tata Group") that spans several companies
+
+
+class MentionType(enum.StrEnum):
+    NAME = "name"
+    TICKER = "ticker"
+    BRAND = "brand"
+    FORMER_NAME = "former_name"
+    SUBSIDIARY = "subsidiary"  # the text names a subsidiary or product of the company
+    GROUP = "group"  # the text names a group the company belongs to
+    FUZZY_NAME = "fuzzy_name"  # a named organisation resolved to the company by near-match
 
 
 class PriceInterval(enum.StrEnum):

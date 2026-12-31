@@ -1,9 +1,12 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, health, news, sentiment
+from app.api.v1.endpoints import auth, entities, health, news, sectors, sentiment, stocks
 
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(auth.router)
 api_router.include_router(news.router)
 api_router.include_router(sentiment.router)
+api_router.include_router(entities.router)
+api_router.include_router(stocks.router)
+api_router.include_router(sectors.router)

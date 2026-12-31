@@ -41,6 +41,11 @@ class Company(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200))
     bse_code: Mapped[str | None] = mapped_column(String(12), unique=True)
     isin: Mapped[str | None] = mapped_column(String(12), unique=True)
+    nse_industry: Mapped[str | None] = mapped_column(String(80))
+    # Tracked universe: NIFTY 50 + NIFTY Bank + SENSEX. A company is one row however many it is in.
+    in_nifty50: Mapped[bool] = mapped_column(Boolean, default=False)
+    in_niftybank: Mapped[bool] = mapped_column(Boolean, default=False)
+    in_sensex: Mapped[bool] = mapped_column(Boolean, default=False)
     provider_symbol: Mapped[str | None] = mapped_column(String(40))  # e.g. "RELIANCE.NS"
     sector_id: Mapped[int | None] = mapped_column(
         ForeignKey("sectors.id", ondelete="SET NULL"), index=True

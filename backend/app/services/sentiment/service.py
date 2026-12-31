@@ -9,6 +9,8 @@ from app.core.config import Settings
 from app.core.timeutils import utc_now
 from app.models.analysis import ModelVersion, SentimentResult
 from app.models.news import NewsArticle
+from app.repositories.entities import EntityRepository
+from app.repositories.model_versions import activate_model_version
 from app.repositories.sentiment import SentimentRepository
 from app.services.sentiment.engine import SentimentEngine
 from app.services.sentiment.scoring import ScoreConfig, ScoreInputs, compute_score
@@ -40,29 +42,15 @@ class SentimentService:
     async def ensure_model_version(self, session: AsyncSession) -> ModelVersion:
         """Register the running model and make it the single active sentiment version."""
         desc = await self.engine.describe()
-        repo = SentimentRepository(session)
-        mv = await repo.get_model_version(desc.name, desc.version)
-        if mv is None:
-            mv = ModelVersion(
-                name=desc.name,
-                version=desc.version,
-                task=desc.task,
-                artifact_uri=desc.artifact_uri,
-                description=desc.description,
-                metrics=desc.metrics,
-                is_active=True,
-            )
-            try:
-                async with session.begin_nested():
-                    session.add(mv)
-                    await session.flush()
-            except IntegrityError:  # another worker registered it first
-                mv = await repo.get_model_version(desc.name, desc.version)
-                assert mv is not None
-        mv.is_active = True
-        await repo.deactivate_other_versions(mv.id)
-        await session.flush()
-        return mv
+        return await activate_model_version(
+            session,
+            name=desc.name,
+            version=desc.version,
+            task=desc.task,
+            artifact_uri=desc.artifact_uri,
+            description=desc.description,
+            metrics=desc.metrics,
+        )
 
     async def analyze_pending(
         self, session: AsyncSession, *, limit: int | None = None
@@ -95,6 +83,7 @@ class SentimentService:
             [prepare_text(a.title, a.summary, self.settings.sentiment_summary_chars) for a, _ in chunk]
         )
         dup_counts = await repo.duplicate_counts([a.id for a, _ in chunk])
+        relevance = await EntityRepository(session).universe_relevance([a.id for a, _ in chunk])
         now = utc_now()
         results: list[SentimentResult] = []
         for (article, credibility), pred in zip(chunk, predictions, strict=True):
@@ -108,6 +97,7 @@ class SentimentService:
                     now=now,
                     is_duplicate=article.duplicate_of_id is not None,
                     duplicate_count=dup_counts.get(article.id, 0),
+                    company_relevance=relevance.get(article.id),
                 ),
                 self.config,
             )
@@ -150,6 +140,7 @@ class SentimentService:
         repo = SentimentRepository(session)
         rows = await repo.results_for_rescore(limit)
         dup_counts = await repo.duplicate_counts([a.id for _, a, _ in rows])
+        relevance = await EntityRepository(session).universe_relevance([a.id for _, a, _ in rows])
         now = utc_now()
         for result, article, credibility in rows:
             score = compute_score(
@@ -162,6 +153,7 @@ class SentimentService:
                     now=now,
                     is_duplicate=article.duplicate_of_id is not None,
                     duplicate_count=dup_counts.get(article.id, 0),
+                    company_relevance=relevance.get(article.id),
                 ),
                 self.config,
             )

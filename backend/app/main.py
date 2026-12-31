@@ -15,6 +15,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.core.rate_limit import InMemoryRateLimiter, RateLimitMiddleware, RedisRateLimiter
 from app.core.redis import create_redis
 from app.database.session import create_engine, create_session_factory
+from app.services.entity_detection.service import EntityService
 from app.services.news.cache import MemoryTTLCache, RedisCache
 from app.services.news.fetchers.registry import FetcherFactory
 from app.services.news.http_client import PoliteHttpClient
@@ -65,12 +66,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.sentiment_engine,
             ScoreConfig.from_overrides(settings.score_config),
         )
+        app.state.entity_service = EntityService(settings)
         if settings.scheduler_enabled:
             scheduler = NewsScheduler(
                 app.state.session_factory,
                 app.state.ingestion_service,
                 app.state.redis,
                 sentiment=app.state.sentiment_service if settings.sentiment_after_ingest else None,
+                entities=app.state.entity_service if settings.entity_after_ingest else None,
             )
             await scheduler.start()
 

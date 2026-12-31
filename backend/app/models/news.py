@@ -71,6 +71,11 @@ class NewsArticle(TimestampMixin, Base):
     # True for bundled offline fixtures so they can never be mistaken for real news.
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
     raw_metadata: Mapped[JSONDict] = mapped_column(JSON, default=dict)
+    # Set when company/sector detection has run, and with which detector version.
+    entities_analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    entities_model_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("model_versions.id", ondelete="SET NULL"), index=True
+    )
 
     source: Mapped[NewsSource] = relationship(back_populates="articles")
     duplicate_of: Mapped["NewsArticle | None"] = relationship(remote_side=[id])

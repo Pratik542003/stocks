@@ -23,6 +23,8 @@ def make_settings(**overrides) -> Settings:
         log_level="WARNING",
         rate_limit_requests=1000,
         sentiment_backend="lexicon",  # tests must never download or load FinBERT
+        entity_ner_backend="none",  # ...nor the NER or embedding models
+        entity_semantic_backend="none",
     )
     values.update(overrides)
     return Settings(_env_file=None, **values)

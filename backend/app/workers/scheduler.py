@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database.session import session_scope
 from app.repositories.news import NewsRepository
+from app.services.entity_detection.service import EntityService
 from app.services.news.ingestion import IngestionService
 from app.services.sentiment.service import SentimentService
 
@@ -29,11 +30,13 @@ class NewsScheduler:
         service: IngestionService,
         redis: Redis | None,
         sentiment: SentimentService | None = None,
+        entities: EntityService | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.service = service
         self.redis = redis
         self.sentiment = sentiment
+        self.entities = entities
         self.scheduler = AsyncIOScheduler(timezone="UTC")
 
     async def start(self) -> None:
@@ -78,9 +81,17 @@ class NewsScheduler:
         except Exception:  # keep the job alive for the next interval
             logger.exception("scheduled ingestion failed", extra={"source": slug})
             return
+        # Each stage has its own transaction, so an ML failure never rolls back ingested articles.
+        # Entities run before sentiment so scores can use company/sector relevance.
+        if self.entities is not None:
+            try:
+                async for session in session_scope(self.session_factory):
+                    await self.entities.analyze_pending(session)
+            except Exception:
+                logger.exception("scheduled entity detection failed", extra={"source": slug})
         if self.sentiment is None:
             return
-        try:  # separate transaction: ingested articles stay committed even if analysis fails
+        try:
             async for session in session_scope(self.session_factory):
                 await self.sentiment.analyze_pending(session)
         except Exception:

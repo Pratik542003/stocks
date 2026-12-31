@@ -78,6 +78,17 @@ class Settings(BaseSettings):
     # Overrides for scoring weights/parameters, e.g. {"recency_half_life_hours": 12}.
     score_config: dict[str, Any] = {}
 
+    # --- Company and sector detection ---
+    # "auto" enables each optional model when its packages are installed; failures then degrade
+    # to dictionary-only detection. An explicit value makes failures errors.
+    entity_ner_backend: Literal["auto", "transformers", "none"] = "auto"
+    entity_ner_model: str = "dslim/bert-base-NER"  # MIT licence
+    entity_semantic_backend: Literal["auto", "sentence-transformers", "none"] = "auto"
+    entity_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"  # Apache-2.0
+    entity_semantic_threshold: float = Field(0.38, gt=0, lt=1)
+    entity_after_ingest: bool = True  # scheduler: detect entities after each fetch
+    entity_run_limit: int = Field(200, ge=1)
+
     @field_validator("newsapi_key", "finbert_revision", "torch_num_threads", mode="before")
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:

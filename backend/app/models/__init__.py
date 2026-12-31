@@ -8,6 +8,7 @@ from app.models.analysis import (
     StockImpactAssessment,
 )
 from app.models.backtest import BacktestResult
+from app.models.entities import ArticleCompanyMention, ArticleSectorTag
 from app.models.market import (
     Company,
     CompanyAlias,
@@ -21,6 +22,8 @@ from app.models.user import Alert, User, Watchlist, WatchlistItem
 
 __all__ = [
     "Alert",
+    "ArticleCompanyMention",
+    "ArticleSectorTag",
     "BacktestResult",
     "Base",
     "Company",

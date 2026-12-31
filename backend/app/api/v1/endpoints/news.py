@@ -4,10 +4,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request
 
 from app.api.deps import CurrentSuperuser, DbSession, Pagination
+from app.api.v1.serializers import article_detail, article_reads
 from app.core.exceptions import AppError, NotFoundError
 from app.models.enums import SentimentLabel
 from app.repositories.news import NewsRepository, SortField
-from app.repositories.sentiment import SentimentRepository
 from app.schemas.common import ErrorResponse, Page
 from app.schemas.news import (
     IngestRequest,
@@ -16,7 +16,6 @@ from app.schemas.news import (
     NewsArticleRead,
     NewsSourceRead,
 )
-from app.schemas.sentiment import SentimentDetail, SentimentSummary
 
 router = APIRouter(prefix="/news", tags=["News"])
 
@@ -40,6 +39,9 @@ async def list_news(
     include_duplicates: Annotated[bool, Query(description="Include articles linked to earlier coverage")] = False,
     include_sample: Annotated[bool, Query(description="Include synthetic sample fixtures")] = True,
     sentiment: Annotated[SentimentLabel | None, Query(description="Only articles with this sentiment label")] = None,
+    ticker: Annotated[str | None, Query(max_length=30, description="Only articles mentioning this NSE ticker")] = None,
+    sector: Annotated[str | None, Query(max_length=80, description="Only articles tagged with this sector slug, e.g. `banking`")] = None,
+    min_relevance: Annotated[float, Query(ge=0, le=1, description="Minimum relevance for the ticker/sector filters")] = 0.3,
     sort_by: SortField = "published_at",
     order: Literal["desc", "asc"] = "desc",
 ) -> Page[NewsArticleRead]:
@@ -55,15 +57,11 @@ async def list_news(
         include_duplicates=include_duplicates,
         include_sample=include_sample,
         sentiment=sentiment,
+        ticker=ticker,
+        sector_slug=sector,
+        min_relevance=min_relevance,
     )
-    current = await SentimentRepository(session).current_sentiments([r.id for r in rows])
-    items = []
-    for row in rows:
-        item = NewsArticleRead.model_validate(row)
-        if row.id in current:
-            item.sentiment = SentimentSummary.from_rows(*current[row.id])
-        items.append(item)
-    return Page.build(items, total, pagination)
+    return Page.build(await article_reads(session, rows), total, pagination)
 
 
 @router.get("/sources", response_model=list[NewsSourceRead], summary="News sources and their fetch health")
@@ -82,11 +80,7 @@ async def get_news(article_id: int, session: DbSession) -> NewsArticleDetail:
     article = await NewsRepository(session).get_with_source(article_id)
     if article is None:
         raise NotFoundError("News article not found")
-    detail = NewsArticleDetail.model_validate(article)
-    current = await SentimentRepository(session).current_sentiments([article.id])
-    if article.id in current:
-        detail.sentiment = SentimentDetail.from_rows(*current[article.id])
-    return detail
+    return await article_detail(session, article)
 
 
 @router.post(

@@ -5,6 +5,7 @@ from pydantic import Field, computed_field
 
 from app.models.enums import SourceType
 from app.schemas.common import APIModel, UTCDatetime
+from app.schemas.entity_base import DetectedCompany, DetectedSector
 from app.schemas.sentiment import SentimentDetail, SentimentSummary
 
 
@@ -42,6 +43,9 @@ class NewsArticleRead(APIModel):
     duplicate_of_id: int | None
     # Null until the article has been analysed (see POST /sentiment/run).
     sentiment: SentimentSummary | None = None
+    # Tracked-universe companies and sectors detected in the article (empty until analysed).
+    companies: list[DetectedCompany] = []
+    sectors: list[DetectedSector] = []
 
     raw_metadata: Annotated[dict, Field(exclude=True)]
 

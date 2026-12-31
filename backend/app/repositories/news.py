@@ -2,11 +2,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, exists, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.models.analysis import ModelVersion, SentimentResult
+from app.models.entities import ArticleCompanyMention, ArticleSectorTag
 from app.models.enums import SentimentLabel
+from app.models.market import Company, Sector
 from app.models.news import NewsArticle, NewsSource
 from app.repositories.base import BaseRepository
 
@@ -70,6 +72,9 @@ class NewsRepository(BaseRepository[NewsArticle]):
         include_duplicates: bool,
         include_sample: bool,
         sentiment: SentimentLabel | None,
+        ticker: str | None = None,
+        sector_slug: str | None = None,
+        min_relevance: float = 0.3,
     ) -> tuple[Select[tuple[NewsArticle]], Any]:
         # Sentiment from the single active model version (at most one row per article).
         current = (
@@ -90,6 +95,24 @@ class NewsRepository(BaseRepository[NewsArticle]):
         )
         if sentiment:
             stmt = stmt.where(current.c.label == sentiment)
+        if ticker:
+            stmt = stmt.where(
+                exists().where(
+                    ArticleCompanyMention.article_id == NewsArticle.id,
+                    ArticleCompanyMention.relevance_score >= min_relevance,
+                    ArticleCompanyMention.company_id
+                    == select(Company.id).where(Company.ticker == ticker.upper()).scalar_subquery(),
+                )
+            )
+        if sector_slug:
+            stmt = stmt.where(
+                exists().where(
+                    ArticleSectorTag.article_id == NewsArticle.id,
+                    ArticleSectorTag.score >= min_relevance,
+                    ArticleSectorTag.sector_id
+                    == select(Sector.id).where(Sector.slug == sector_slug.lower()).scalar_subquery(),
+                )
+            )
         if source_slug:
             stmt = stmt.where(NewsSource.slug == source_slug)
         if q:
@@ -123,6 +146,9 @@ class NewsRepository(BaseRepository[NewsArticle]):
         include_duplicates: bool = False,
         include_sample: bool = True,
         sentiment: SentimentLabel | None = None,
+        ticker: str | None = None,
+        sector_slug: str | None = None,
+        min_relevance: float = 0.3,
     ) -> tuple[Sequence[NewsArticle], int]:
         base, current = self._filtered(
             source_slug=source_slug,
@@ -132,6 +158,9 @@ class NewsRepository(BaseRepository[NewsArticle]):
             include_duplicates=include_duplicates,
             include_sample=include_sample,
             sentiment=sentiment,
+            ticker=ticker,
+            sector_slug=sector_slug,
+            min_relevance=min_relevance,
         )
         total = await self.session.scalar(select(func.count()).select_from(base.subquery()))
         if sort_by in ("sentiment_score", "impact_score"):

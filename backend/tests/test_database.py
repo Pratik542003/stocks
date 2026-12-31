@@ -15,7 +15,7 @@ from app.services.entity_detection.normalize import normalize_alias
 async def test_seed_is_idempotent(session):
     first = await seed_reference_data(session)
     second = await seed_reference_data(session)
-    assert first["sectors"] == 16 and first["companies"] == 10
+    assert first["sectors"] == 19 and first["companies"] == 59
     assert all(v == 0 for v in second.values())
     lt = (await session.scalars(select(Company).where(Company.ticker == "LT"))).one()
     assert lt.sector.name == "Infrastructure"

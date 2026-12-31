@@ -42,7 +42,7 @@ SAMPLE_ARTICLES: list[dict[str, Any]] = [
         "published_at": "2026-12-01T18:00:00+05:30",
         "url": "https://sample.invalid/news/tata-motors-sales",
         "publisher": "Sample Wire A",
-        "labels": {"event": "Corporate Earnings", "tickers": ["TATAMOTORS"], "sectors": ["Automobile"], "sentiment": "Positive"},
+        "labels": {"event": "Corporate Earnings", "tickers": ["TMPV"], "sectors": ["Automobile"], "sentiment": "Positive"},
     },
     {
         "title": "[SAMPLE] Infosys bags multi-year deal from European client",

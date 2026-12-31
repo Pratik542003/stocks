@@ -1,6 +1,8 @@
-# Optional: only needed for FinBERT. Without these the app falls back to a word-list baseline.
-# Install CPU-only PyTorch first (small, no GPU needed):
+# Optional: only needed for FinBERT and the optional NER / semantic-similarity layers.
+# Without these the app falls back to a word-list sentiment baseline and dictionary-only
+# company detection. Install CPU-only PyTorch first (small, no GPU needed):
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
 #   pip install -r requirements-ml.txt
 torch>=2.2
 transformers>=4.44,<6
+sentence-transformers>=3.0

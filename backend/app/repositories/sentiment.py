@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analysis import ModelVersion, SentimentResult
@@ -12,17 +12,6 @@ TASK = "sentiment"
 class SentimentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
-
-    async def get_model_version(self, name: str, version: str) -> ModelVersion | None:
-        stmt = select(ModelVersion).where(ModelVersion.name == name, ModelVersion.version == version)
-        return (await self.session.scalars(stmt)).one_or_none()
-
-    async def deactivate_other_versions(self, keep_id: int) -> None:
-        await self.session.execute(
-            update(ModelVersion)
-            .where(ModelVersion.task == TASK, ModelVersion.id != keep_id)
-            .values(is_active=False)
-        )
 
     def _pending(self, model_version_id: int):  # type: ignore[no-untyped-def]
         already = select(SentimentResult.article_id).where(
