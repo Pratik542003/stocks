@@ -10,6 +10,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base, TimestampMixin, enum_column
@@ -94,6 +95,7 @@ class MarketIndex(TimestampMixin, Base):
     is_benchmark: Mapped[bool] = mapped_column(Boolean, default=False)
 
     prices: Mapped[list["IndexPrice"]] = relationship(back_populates="index")
+    sector: Mapped[Sector | None] = relationship()
 
 
 class _PriceColumns:
@@ -111,6 +113,9 @@ class _PriceColumns:
     provider: Mapped[str] = mapped_column(String(40))
     # Flags data the provider labels (or we know to be) delayed; never silently treated as live.
     is_delayed: Mapped[bool] = mapped_column(Boolean, default=True)
+    # False while the bar's period is still running (or the provider may still revise it).
+    # Partial bars are hidden from the API by default and must never feed a backtest.
+    is_final: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 

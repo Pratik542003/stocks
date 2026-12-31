@@ -1,7 +1,7 @@
 # Indian Stock Market Intelligence – Backend
 
 AI-powered news, sentiment and market-impact analysis for Indian equities.
-**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring), Phase 4 (company and sector detection) and Phase 5 (event classification and market impact estimates).**
+**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring), Phase 4 (company and sector detection), Phase 5 (event classification and market impact estimates) and Phase 6 (stock market data).**
 
 > Sentiment and impact figures are model-based estimates for research and education. They are not guaranteed outcomes and not investment advice.
 
@@ -14,7 +14,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 | 3 | FinBERT sentiment | ✅ |
 | 4 | Company and sector detection | ✅ |
 | 5 | Market impact engine | ✅ |
-| 6 | Market data | – |
+| 6 | Market data | ✅ |
 | 7 | Historical validation | – |
 | 8 | Watchlists and alerts | – |
 | 9 | Frontend integration | – |
@@ -91,6 +91,12 @@ Set `SECRET_KEY` (32+ random characters) and `APP_ENV=production` for real deplo
 | `IMPACT_CONFIG` | `{}` | JSON overrides for impact thresholds and factors, e.g. `{"high": 0.45, "indirect_factor": 0.7}` |
 | `IMPACT_AFTER_INGEST`, `IMPACT_RUN_LIMIT` | `true`, `200` | Scheduler classifies events and assesses impact after each fetch (event embeddings follow `ENTITY_SEMANTIC_BACKEND`) |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | `10`, `20`, `30`, `1800` | PostgreSQL pooling |
+| `MARKET_PROVIDER` | `yahoo` | `yahoo` (free, via yfinance) or `sample` (synthetic offline demo data, always flagged `synthetic`) |
+| `MARKET_DAILY_LOOKBACK_DAYS` | `730` | First-time daily backfill; later runs fetch only the last few days |
+| `MARKET_DELAY_MINUTES` | `15` | A bar stays provisional (`is_final=false`) until its period ended this long ago |
+| `MARKET_CONCURRENCY`, `MARKET_REQUEST_DELAY_SECONDS` | `3`, `0.25` | Politeness towards the provider |
+| `MARKET_MAX_RETRIES`, `MARKET_RETRY_BACKOFF_SECONDS` | `2`, `1.0` | Exponential backoff on provider errors |
+| `MARKET_AFTER_CLOSE_ENABLED`, `MARKET_AFTER_CLOSE_HOUR_IST`, `MARKET_AFTER_CLOSE_MINUTE_IST` | `true`, `16`, `30` | Scheduler refreshes daily prices Mon-Fri after the close (needs `SCHEDULER_ENABLED`) |
 
 ## API conventions (for the React/TypeScript client)
 
@@ -305,6 +311,52 @@ The `GET /api/v1/impact/rules` endpoint lists every rule with its rationale. Thr
 - English only; titles plus the first 400 characters of the summary.
 
 **Beginner notes:** *Variant* is what the event actually did (a cut vs a hike changes everything). *Noisy-OR* combines independent hints so that more agreeing evidence raises confidence without exceeding 1. *Severity* here is a rule-based size of the expected reaction. *Hedged* news ("may", "likely", "ahead of") is an expectation rather than a fact. A *prior* is a starting belief you set by hand, which data should later confirm or correct.
+
+## Market data (Phase 6)
+
+Prices are **observed data** (what the market did), kept strictly apart from the news-based **estimates** of Phases 3-5. This phase only collects and serves prices; Phase 7 uses them to test whether the estimates held up.
+
+```powershell
+pip install -r requirements.txt                  # now includes pandas, yfinance, exchange_calendars
+alembic upgrade head                             # migration 0005 adds is_final to the price tables
+python -m scripts.seed_reference_data            # also seeds the sector indices
+python -m scripts.fetch_prices                   # 59 stocks + 11 indices, 2 years of daily bars (~2 min first time)
+python -m scripts.fetch_prices --tickers TCS NIFTY50 --interval 15m --days 5   # intraday (Yahoo keeps ~60 days)
+python -m scripts.fetch_prices --status          # what is stored, per stock, no network
+```
+
+Offline demo without internet: `MARKET_PROVIDER=sample` generates a deterministic random walk on the real trading calendar. It is **not real data**: it is stored as provider `sample`, never mixed with real rows, and the API reports `status: "synthetic"`.
+
+**Provider abstraction** (`app/services/market_data/providers.py`): anything implementing `MarketDataProvider.fetch(symbol, interval, start, end)` can be plugged in (a paid vendor would sit next to `YahooProvider`). A provider returns no bars for an unknown symbol and raises `ProviderError` on failure; the service retries with backoff and reports each symbol as `ok`, `up_to_date`, `no_data` or `failed`, so one bad symbol never aborts a refresh and nothing is ever filled in.
+
+**What is stored** (`stock_prices`, `index_prices`): open, high, low, close, adjusted close, volume, `pct_change` (close-to-close vs the previous bar in the stored series), provider, `is_delayed`, `is_final`. Daily bars use the 09:15 IST session open as their timestamp (UTC in the database); intraday bars (15m, 1h) use the bar start. Indices: NIFTY 50, SENSEX, NIFTY Bank and eight NIFTY sector indices (IT, Pharma, Auto, FMCG, Energy, Metal, Infrastructure, Realty). Oil & Gas, Defence, Telecom, Chemicals, Aviation, Renewable Energy, Financial Services and the three extra sectors have no free index on Yahoo and are not listed rather than approximated.
+
+**Partial bars and look-ahead.** A bar is `is_final` only once its period has ended plus `MARKET_DELAY_MINUTES`. Still-forming bars are stored (so the dashboard can show today's move) but flagged, hidden from `/stocks/{t}/prices` unless `include_partial=true`, overwritten by the next refresh, and **must never feed a backtest**.
+
+**Trading calendar** (`calendar.py`): holidays come from `exchange_calendars` (BSE/XBOM; NSE shares its holidays). The library records holidays only up to the end of 2026; beyond that, weekdays are assumed open and `calendar_verified` is `false` in `/market/status` so clients can say so.
+
+**API**
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/stocks/{ticker}/prices` | OHLCV bars (oldest first; `interval` 1d/1h/15m, `days`, `limit`, `include_partial`) with a `data` quality block and, for daily bars, a `performance` block: returns over 1d, 5d, 1m, 3m, 6m, 1y and year-to-date (adjusted close), 52-week closing high/low, 30-session volatility |
+| `GET /api/v1/market/overview` | Benchmarks, sector indices, breadth (advancers/decliners among the 59 tracked stocks), top gainers/losers, market status |
+| `GET /api/v1/market/status` | Open / pre-open / closed, reason, next open, last completed session |
+| `GET /api/v1/market/sentiment` | Aggregate *news* tone over `days` (scored, non-duplicate articles touching the tracked universe or with a classified event; samples excluded unless `include_sample=true`) |
+| `POST /api/v1/market/refresh` | Superuser: fetch and store prices now (`scopes`, `tickers`, `interval`, `days`, `force`) |
+
+`data.status` says how far to trust the numbers: `delayed` (current as of the last session, but never real-time), `stale` (behind the market), `unavailable` (nothing stored; the response says so instead of inventing values) or `synthetic`. `data.warnings` lists problems found in the returned bars.
+
+**Limits found while checking real data (59 stocks, 2 years)**
+
+- **Yahoo is unofficial, delayed, and for personal/non-commercial use.** Respect its terms; for anything commercial use a licensed provider through the abstraction. It can rate-limit or change without notice.
+- **The provider has gaps.** On the day I checked, 10 of 59 stocks had no bar for the previous session. Gaps are reported in `data.warnings` ("N trading sessions have no bar"); they are not interpolated, and changes across a gap span more than one session.
+- **Filler bars on holidays.** Yahoo pads some holidays with a zero-volume copy of the previous close (seen on 15 Jan 2026). Zero-volume stock bars are discarded. Genuine special sessions (Muhurat trading on Diwali) are kept and flagged as bars on a closed day.
+- **Corporate actions are not always adjusted.** Tata Motors' demerger (-40% on 14 Oct 2025, ticker now `TMPV`) and a -33% day for Trent appear as raw moves even in adjusted close. Daily moves beyond 20% raise a warning; verify before relying on returns across them.
+- Index volume is reported as zero by Yahoo and stored as `null`. Tickers can change (`TATAMOTORS.NS` no longer exists on Yahoo; the universe uses `TMPV.NS`).
+- Breadth and movers use the tracked 59 stocks, not the whole exchange. `/market/overview` loads one query per index, which is fine at this size.
+
+**Beginner notes:** *OHLCV* = open, high, low, close, volume for a period. *Adjusted close* corrects past prices for dividends and splits so returns are comparable. *Delayed* means the quote is minutes old, not live. *Trading session* is one day the exchange was open; "21 sessions" is roughly a month. *Breadth* counts how many stocks rose versus fell: a rally in few stocks looks different from a broad one. *Look-ahead bias* is using information that was not yet available at the time (for example a bar still forming); it makes backtests look better than reality, which is why partial bars are flagged.
 
 ## Architecture (Phase 1)
 

@@ -34,6 +34,20 @@ MARKET_INDICES: list[tuple[str, str, str, bool]] = [
     ("BANKNIFTY", "NIFTY Bank", "^NSEBANK", False),
 ]
 
+# (symbol, name, provider_symbol, sector). Verified to return daily data on Yahoo Finance;
+# sectors without a free index (Oil and Gas, Defence, Telecom, ...) are simply not listed.
+SECTOR_INDICES: list[tuple[str, str, str, str]] = [
+    ("BANKNIFTY", "NIFTY Bank", "^NSEBANK", "Banking"),
+    ("NIFTYIT", "NIFTY IT", "^CNXIT", "IT"),
+    ("NIFTYPHARMA", "NIFTY Pharma", "^CNXPHARMA", "Pharma"),
+    ("NIFTYAUTO", "NIFTY Auto", "^CNXAUTO", "Automobile"),
+    ("NIFTYFMCG", "NIFTY FMCG", "^CNXFMCG", "FMCG"),
+    ("NIFTYENERGY", "NIFTY Energy", "^CNXENERGY", "Energy"),
+    ("NIFTYMETAL", "NIFTY Metal", "^CNXMETAL", "Metals"),
+    ("NIFTYINFRA", "NIFTY Infrastructure", "^CNXINFRA", "Infrastructure"),
+    ("NIFTYREALTY", "NIFTY Realty", "^CNXREALTY", "Real Estate"),
+]
+
 # (slug, name, type, base_url, credibility, requires_api_key, interval_minutes, license_notes)
 NEWS_SOURCES: list[tuple[str, str, SourceType, str, float, bool, int, str]] = [
     ("gdelt", "GDELT Project", SourceType.GDELT, "https://api.gdeltproject.org", 0.55, False, 60,

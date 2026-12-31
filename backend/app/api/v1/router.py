@@ -6,6 +6,7 @@ from app.api.v1.endpoints import (
     events,
     health,
     impact,
+    market,
     news,
     sectors,
     sentiment,
@@ -22,3 +23,4 @@ api_router.include_router(events.router)
 api_router.include_router(impact.router)
 api_router.include_router(stocks.router)
 api_router.include_router(sectors.router)
+api_router.include_router(market.router)

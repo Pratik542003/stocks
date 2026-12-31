@@ -106,7 +106,7 @@ class DailySentiment(APIModel):
 
 
 class SentimentTimeline(APIModel):
-    subject_type: Literal["stock", "sector"]
+    subject_type: Literal["stock", "sector", "market"]
     subject: str
     window_days: int
     min_relevance: float

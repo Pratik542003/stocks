@@ -38,18 +38,24 @@ async def seed_reference_data(session: AsyncSession) -> dict[str, int]:
             sector.description = SECTOR_DESCRIPTIONS.get(name)
     await session.flush()
 
-    existing_indices = set((await session.scalars(select(MarketIndex.symbol))).all())
+    existing_indices = {i.symbol: i for i in (await session.scalars(select(MarketIndex))).all()}
     for symbol, name, provider_symbol, is_benchmark in seed_data.MARKET_INDICES:
         if symbol not in existing_indices:
-            session.add(
-                MarketIndex(
-                    symbol=symbol,
-                    name=name,
-                    provider_symbol=provider_symbol,
-                    is_benchmark=is_benchmark,
-                )
+            index = MarketIndex(
+                symbol=symbol, name=name, provider_symbol=provider_symbol, is_benchmark=is_benchmark
             )
+            session.add(index)
+            existing_indices[symbol] = index
             created["indices"] += 1
+    for symbol, name, provider_symbol, sector_name in seed_data.SECTOR_INDICES:
+        index = existing_indices.get(symbol)
+        if index is None:
+            index = MarketIndex(symbol=symbol, name=name, provider_symbol=provider_symbol, is_benchmark=False)
+            session.add(index)
+            existing_indices[symbol] = index
+            created["indices"] += 1
+        if index.sector_id is None and sector_name in existing_sectors:
+            index.sector_id = existing_sectors[sector_name].id
 
     existing_sources = set((await session.scalars(select(NewsSource.slug))).all())
     for slug, name, stype, url, credibility, needs_key, interval, notes in seed_data.NEWS_SOURCES:

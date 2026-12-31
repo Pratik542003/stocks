@@ -1,15 +1,17 @@
 from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from app.api.deps import DbSession, Pagination
 from app.api.v1.serializers import article_reads, assessment_items
 from app.core.exceptions import NotFoundError
 from app.core.timeutils import utc_now
+from app.models.enums import PriceInterval
 from app.models.market import Company
 from app.repositories.entities import EntityRepository
 from app.repositories.impact import ImpactRepository
+from app.repositories.market import MarketRepository
 from app.schemas.common import ErrorResponse, Page
 from app.schemas.entities import (
     AliasRead,
@@ -20,7 +22,15 @@ from app.schemas.entities import (
     StockNewsItem,
     StockRead,
 )
+from app.schemas.market import StockPrices
 from app.schemas.news import NewsArticleRead
+from app.services.market_data.views import (
+    bar_read,
+    data_quality,
+    load_performance,
+    performance_read,
+    quality_warnings,
+)
 from app.services.sentiment.aggregate import build_timeline
 
 router = APIRouter(prefix="/stocks", tags=["Stocks"])
@@ -128,6 +138,46 @@ async def stock_impact(
         company.id, since=since, offset=pagination.offset, limit=pagination.page_size
     )
     return Page.build(await assessment_items(session, rows), total, pagination)
+
+
+@router.get(
+    "/{ticker}/prices",
+    response_model=StockPrices,
+    summary="Historical OHLCV prices and returns for a stock",
+    description="Observed data from the stored bars (not an estimate). `data.status` says whether the "
+    "newest bar is `delayed`, `stale`, `unavailable` or `synthetic`; free-provider data is never "
+    "real-time. Partial (still-forming) bars are excluded unless `include_partial=true`. Daily bars "
+    "carry `adj_close` (dividend/split adjusted) and a `performance` block of historical returns.",
+    responses=_404,
+)
+async def stock_prices(
+    ticker: str,
+    request: Request,
+    session: DbSession,
+    interval: PriceInterval = PriceInterval.DAY_1,
+    days: Annotated[int | None, Query(ge=1, le=3650, description="Window length; default depends on interval")] = None,
+    limit: Annotated[int, Query(ge=1, le=5000)] = 1000,
+    include_partial: bool = False,
+) -> StockPrices:
+    company = await _company_or_404(session, ticker)
+    service = request.app.state.market_service
+    provider = service.provider.name
+    repo = MarketRepository(session)
+    window = days or {PriceInterval.DAY_1: 365, PriceInterval.HOUR_1: 30, PriceInterval.MIN_15: 10}[interval]
+    rows = await repo.bars(
+        "stock", company.id, interval, provider, start=utc_now() - timedelta(days=window),
+        include_partial=include_partial, limit=limit,
+    )  # fmt: skip
+    latest = await repo.latest_bar("stock", company.id, interval, provider, final_only=not include_partial)
+    performance = None
+    if interval is PriceInterval.DAY_1:
+        performance = performance_read(await load_performance(repo, "stock", company.id, provider))
+    return StockPrices(
+        ticker=company.ticker, name=company.name, interval=interval,
+        data=data_quality(service, latest, interval, quality_warnings(rows, interval, service.calendar)),
+        count=len(rows),
+        bars=[bar_read(r) for r in rows], performance=performance,
+    )  # fmt: skip
 
 
 @router.get(

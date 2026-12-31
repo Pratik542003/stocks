@@ -96,6 +96,20 @@ class Settings(BaseSettings):
     impact_after_ingest: bool = True  # scheduler: classify events and assess impact after each fetch
     impact_run_limit: int = Field(200, ge=1)
 
+    # --- Market data ---
+    # "yahoo" uses the free, unofficial Yahoo Finance endpoints via yfinance (personal and
+    # non-commercial use; NSE data is delayed). "sample" is a synthetic generator for offline demos.
+    market_provider: Literal["yahoo", "sample"] = "yahoo"
+    market_daily_lookback_days: int = Field(730, ge=30, le=3650)  # first-time daily backfill
+    market_delay_minutes: int = Field(15, ge=0, le=240)  # how long a bar is treated as provisional
+    market_concurrency: int = Field(3, ge=1, le=16)
+    market_request_delay_seconds: float = Field(0.25, ge=0)
+    market_max_retries: int = Field(2, ge=0, le=6)
+    market_retry_backoff_seconds: float = Field(1.0, ge=0)
+    market_after_close_enabled: bool = True  # scheduler: refresh daily prices after the close
+    market_after_close_hour_ist: int = Field(16, ge=0, le=23)
+    market_after_close_minute_ist: int = Field(30, ge=0, le=59)
+
     @field_validator("newsapi_key", "finbert_revision", "torch_num_threads", mode="before")
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:

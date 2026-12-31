@@ -5,7 +5,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from app.models.analysis import ModelVersion, SentimentResult
+from app.models.analysis import EventClassification, ModelVersion, SentimentResult
 from app.models.entities import ArticleCompanyMention, ArticleSectorTag
 from app.models.enums import SentimentLabel
 from app.models.market import Company, Sector
@@ -199,6 +199,27 @@ class EntityRepository:
                    ModelVersion.is_active.is_(True), ModelVersion.task == "sentiment")
         )  # fmt: skip
         return [tuple(r) for r in (await self.session.execute(stmt)).all()]  # type: ignore[misc]
+
+    async def sentiment_rows_for_market(
+        self, since: datetime, *, include_sample: bool = False
+    ) -> list[tuple[datetime, float, SentimentLabel, float, float | None]]:
+        """Scored, non-duplicate articles that touch the tracked universe or have a classified
+        event (so unrelated world news is excluded). Every article carries equal weight."""
+        touches_company = select(ArticleCompanyMention.id).where(ArticleCompanyMention.article_id == NewsArticle.id)
+        touches_sector = select(ArticleSectorTag.id).where(ArticleSectorTag.article_id == NewsArticle.id)
+        has_event = select(EventClassification.id).where(EventClassification.article_id == NewsArticle.id)
+        stmt = (
+            select(NewsArticle.published_at, SentimentResult.label, SentimentResult.confidence,
+                   SentimentResult.sentiment_score)
+            .join(SentimentResult, SentimentResult.article_id == NewsArticle.id)
+            .join(ModelVersion, ModelVersion.id == SentimentResult.model_version_id)
+            .where(NewsArticle.published_at >= since, NewsArticle.duplicate_of_id.is_(None),
+                   ModelVersion.is_active.is_(True), ModelVersion.task == "sentiment",
+                   or_(touches_company.exists(), touches_sector.exists(), has_event.exists()))
+        )  # fmt: skip
+        if not include_sample:
+            stmt = stmt.where(NewsArticle.is_sample.is_(False))
+        return [(r[0], 1.0, r[1], r[2], r[3]) for r in (await self.session.execute(stmt)).all()]
 
     async def sentiment_rows_for_sector(
         self, sector_id: int, since: datetime, min_score: float
