@@ -6,7 +6,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from app.api.deps import CurrentUser, DbSession, SettingsDep
 from app.repositories.users import UserRepository
 from app.schemas.common import ErrorResponse
-from app.schemas.user import TokenResponse, UserCreate, UserRead
+from app.schemas.user import ProfileUpdate, TokenResponse, UserCreate, UserRead
 from app.services.auth import AuthService
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -47,4 +47,20 @@ async def token(
     responses={401: {"model": ErrorResponse}},
 )
 async def me(user: CurrentUser):
+    return user
+
+
+@router.patch(
+    "/me",
+    response_model=UserRead,
+    summary="Update your profile (name, Telegram chat id for alerts)",
+    responses={401: {"model": ErrorResponse}},
+)
+async def update_me(body: ProfileUpdate, user: CurrentUser, session: DbSession):
+    fields = body.model_fields_set
+    if "full_name" in fields:
+        user.full_name = body.full_name
+    if "telegram_chat_id" in fields:
+        user.telegram_chat_id = body.telegram_chat_id
+    await session.flush()
     return user

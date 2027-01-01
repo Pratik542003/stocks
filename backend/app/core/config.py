@@ -110,7 +110,37 @@ class Settings(BaseSettings):
     market_after_close_hour_ist: int = Field(16, ge=0, le=23)
     market_after_close_minute_ist: int = Field(30, ge=0, le=59)
 
-    @field_validator("newsapi_key", "finbert_revision", "torch_num_threads", mode="before")
+    # --- Watchlists, alerts and notifications ---
+    max_watchlists_per_user: int = Field(20, ge=1)
+    max_items_per_watchlist: int = Field(100, ge=1)
+    max_alerts_per_user: int = Field(50, ge=1)
+    alert_after_ingest: bool = True  # scheduler: evaluate alert rules after each fetch
+    alert_max_article_age_hours: int = Field(24, ge=1)  # older news never triggers alerts (no spam after backfills)
+    alert_max_events_per_run: int = Field(10, ge=1)  # per rule and evaluation, a flood guard
+    alert_min_company_relevance: float = Field(0.5, ge=0, le=1)  # a company counts as "in the news" above this
+    alert_min_sector_score: float = Field(0.5, ge=0, le=1)
+    alert_include_sample: bool = False  # bundled [SAMPLE] fixtures never alert unless enabled
+    alert_sentiment_window_hours: int = Field(24, ge=1)  # "current" sentiment window
+    alert_sentiment_baseline_days: int = Field(7, ge=1)  # earlier period it is compared with
+    alert_sentiment_min_current: int = Field(2, ge=1)  # articles needed in the current window
+    alert_sentiment_min_baseline: int = Field(3, ge=1)  # ...and in the baseline
+    alert_default_sentiment_change: float = Field(25.0, gt=0, le=200)  # points on the -100..+100 scale
+    telegram_bot_token: str | None = None  # from @BotFather; optional
+    smtp_host: str | None = None  # optional; any SMTP server (Gmail app password, Brevo/Mailjet free tiers ...)
+    smtp_port: int = Field(587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_starttls: bool = True
+    notification_timeout_seconds: float = Field(10.0, gt=0)
+    ws_max_connections: int = Field(200, ge=1)
+    ws_broadcast_min_level: Literal["Very High", "High", "Moderate", "Low", "Negligible"] = "High"
+    ws_allow_any_origin: bool = False  # otherwise the Origin header must be in CORS_ORIGINS
+
+    @field_validator(
+        "newsapi_key", "finbert_revision", "torch_num_threads", "telegram_bot_token", "smtp_host",
+        "smtp_username", "smtp_password", "smtp_from", mode="before",
+    )
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:
         return value or None
@@ -148,6 +178,8 @@ class Settings(BaseSettings):
                 )
             if "*" in self.cors_origins:
                 raise ValueError("CORS_ORIGINS must list explicit origins in production")
+            if self.ws_allow_any_origin:
+                raise ValueError("WS_ALLOW_ANY_ORIGIN must be false in production")
         return self
 
     @property

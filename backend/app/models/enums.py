@@ -112,6 +112,14 @@ class AlertTrigger(enum.StrEnum):
     WATCHLIST_NEWS = "watchlist_news"
 
 
+class DeliveryStatus(enum.StrEnum):
+    PENDING = "pending"
+    SENDING = "sending"
+    SENT = "sent"
+    FAILED = "failed"
+    SKIPPED = "skipped"  # not attempted: channel not configured, no recipient, nobody connected
+
+
 class BacktestStatus(enum.StrEnum):
     PENDING = "pending"
     RUNNING = "running"

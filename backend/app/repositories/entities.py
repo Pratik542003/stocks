@@ -184,7 +184,7 @@ class EntityRepository:
         return [(a, m) for a, m in rows], total
 
     async def sentiment_rows_for_company(
-        self, company_id: int, since: datetime, min_relevance: float
+        self, company_id: int, since: datetime, min_relevance: float, *, include_sample: bool = True
     ) -> list[tuple[datetime, float, SentimentLabel, float, float | None]]:
         """(published_at, relevance, label, confidence, sentiment_score) for non-duplicate articles."""
         stmt = (
@@ -198,6 +198,8 @@ class EntityRepository:
                    NewsArticle.published_at >= since, NewsArticle.duplicate_of_id.is_(None),
                    ModelVersion.is_active.is_(True), ModelVersion.task == "sentiment")
         )  # fmt: skip
+        if not include_sample:
+            stmt = stmt.where(NewsArticle.is_sample.is_(False))
         return [tuple(r) for r in (await self.session.execute(stmt)).all()]  # type: ignore[misc]
 
     async def sentiment_rows_for_market(
@@ -222,7 +224,7 @@ class EntityRepository:
         return [(r[0], 1.0, r[1], r[2], r[3]) for r in (await self.session.execute(stmt)).all()]
 
     async def sentiment_rows_for_sector(
-        self, sector_id: int, since: datetime, min_score: float
+        self, sector_id: int, since: datetime, min_score: float, *, include_sample: bool = True
     ) -> list[tuple[datetime, float, SentimentLabel, float, float | None]]:
         stmt = (
             select(NewsArticle.published_at, ArticleSectorTag.score, SentimentResult.label,
@@ -234,4 +236,6 @@ class EntityRepository:
                    NewsArticle.published_at >= since, NewsArticle.duplicate_of_id.is_(None),
                    ModelVersion.is_active.is_(True), ModelVersion.task == "sentiment")
         )  # fmt: skip
+        if not include_sample:
+            stmt = stmt.where(NewsArticle.is_sample.is_(False))
         return [tuple(r) for r in (await self.session.execute(stmt)).all()]  # type: ignore[misc]

@@ -14,6 +14,7 @@ from app.services.entity_detection.service import EntityService
 from app.services.impact.service import EventService, ImpactService
 from app.services.market_data.service import MarketDataService
 from app.services.news.ingestion import IngestionService
+from app.services.notifications.service import AlertService
 from app.services.sentiment.service import SentimentService
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class NewsScheduler:
         entities: EntityService | None = None,
         events: EventService | None = None,
         impact: ImpactService | None = None,
+        alerts: AlertService | None = None,
         market: MarketDataService | None = None,
         market_cron: tuple[int, int] | None = None,
     ) -> None:
@@ -47,6 +49,7 @@ class NewsScheduler:
         self.entities = entities
         self.events = events
         self.impact = impact
+        self.alerts = alerts
         self.market = market
         self.market_cron = market_cron
         self.scheduler = AsyncIOScheduler(timezone="UTC")
@@ -120,6 +123,7 @@ class NewsScheduler:
         await self._stage("event classification", self.events, slug)
         await self._stage("sentiment analysis", self.sentiment, slug)
         await self._stage("impact assessment", self.impact, slug)
+        await self._stage("alert evaluation", self.alerts, slug)
 
     async def _stage(self, label: str, service, slug: str) -> None:  # type: ignore[no-untyped-def]
         if service is None:

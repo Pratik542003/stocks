@@ -1,7 +1,7 @@
 # Indian Stock Market Intelligence – Backend
 
 AI-powered news, sentiment and market-impact analysis for Indian equities.
-**Done so far: Phase 1 (FastAPI, database, auth, migrations), Phase 2 (news fetching and deduplication), Phase 3 (FinBERT sentiment and scoring), Phase 4 (company and sector detection), Phase 5 (event classification and market impact estimates), Phase 6 (stock market data) and Phase 7 (historical impact validation).**
+**Phases 1–8 are implemented, including watchlists, sentiment history and alert delivery.**
 
 > Sentiment and impact figures are model-based estimates for research and education. They are not guaranteed outcomes and not investment advice.
 
@@ -16,7 +16,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 | 5 | Market impact engine | ✅ |
 | 6 | Market data | ✅ |
 | 7 | Historical validation | ✅ |
-| 8 | Watchlists and alerts | – |
+| 8 | Watchlists and alerts | ✅ |
 | 9 | Frontend integration | – |
 | 10 | Testing, Docker, deployment | – |
 
@@ -415,6 +415,95 @@ Accuracy counts each *news day* once, not each stock or article: ten stocks reac
 - Sector validation covers the 8 sectors that have a free index; estimates for other sectors are counted as `no_target_prices`.
 
 **Beginner notes:** *Abnormal return* is what the stock did beyond what the whole market did. *Look-ahead bias* is peeking at information that did not exist yet; it makes any system look smarter than it was. *Confidence interval*: the range the true hit rate plausibly lies in; if it includes 50% the result is indistinguishable from guessing. *p-value*: how surprising the result would be if the system were a coin flip (small = surprising). *Clustering*: observations that share a cause (the same day or story) count as one, otherwise the sample looks larger than it is.
+
+## Watchlists and alerts (Phase 8)
+
+The scheduler runs ingestion → entity detection → event classification → sentiment → impact → alert evaluation. Each stage has its own database transaction. `WatchlistRepository` reads the user's stocks and sectors. `AlertService` applies the rules in `app/services/notifications/matching.py` and writes the inbox event and its channel jobs together. The WebSocket hub handles live delivery. Email and Telegram are optional.
+
+### Install, upgrade and test on Windows
+
+From the project root in PowerShell, use the existing environment or create one with Python 3.12 or newer.
+
+```powershell
+Set-Location backend
+if (-not (Test-Path .venv)) { py -3.12 -m venv .venv }
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+python -m alembic upgrade head
+python -m scripts.seed_reference_data
+python -m pytest -q tests/test_alerts_service.py tests/test_notifications.py tests/test_websocket.py tests/test_alert_migrations.py
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --ws-max-size 65536
+```
+
+Revision `0007` adds `alerts.cooldown_minutes`, `alert_events` and `alert_deliveries`. Revision `0008` fixes the duplicate constraint names in older SQLite watchlists. Back up an existing database before upgrading. The local defaults use SQLite, leave background fetching off and require no paid service. Tests use isolated databases, mock provider responses and real local WebSocket connections.
+
+### Try it locally
+
+Open [Swagger](http://127.0.0.1:8000/docs) or run this in another PowerShell terminal. This creates a local account with a randomly generated password for this session. Keep the password if you want to sign back in.
+
+```powershell
+$api = "http://127.0.0.1:8000/api/v1"
+$login = @{username="watch-$([guid]::NewGuid().ToString('N'))@example.com"; password=[guid]::NewGuid().ToString('N')}
+$account = @{email=$login.username; password=$login.password} | ConvertTo-Json
+Invoke-RestMethod "$api/auth/register" -Method Post -ContentType application/json -Body $account
+$token = Invoke-RestMethod "$api/auth/token" -Method Post -Body $login
+$headers = @{Authorization="Bearer $($token.access_token)"}
+$list = Invoke-RestMethod "$api/watchlists" -Headers $headers -Method Post -ContentType application/json -Body '{"name":"Core","tickers":["TCS","INFY"],"sectors":["banking"]}'
+$rule = @{name="Core impact"; trigger_type="high_impact_news"; watchlist_id=$list.id; min_impact_level="High"; channels=@("websocket"); cooldown_minutes=30} | ConvertTo-Json
+Invoke-RestMethod "$api/alerts" -Headers $headers -Method Post -ContentType application/json -Body $rule
+Invoke-RestMethod "$api/watchlists/$($list.id)/news?page=1&page_size=10" -Headers $headers
+Invoke-RestMethod "$api/watchlists/$($list.id)/sentiment?days=30" -Headers $headers
+Invoke-RestMethod "$api/alerts/test" -Headers $headers -Method Post -ContentType application/json -Body '{"channels":["websocket"]}'
+Invoke-RestMethod "$api/alerts/events?unread_only=true" -Headers $headers
+```
+
+An empty inbox is expected until eligible news arrives. The test endpoint sends a diagnostic without creating an event. It allows five test requests per account per minute when rate limiting is enabled. A disconnected WebSocket reports `skipped`. The automated scheduler test exercises a complete offline example with a mock RSS feed, including duplicate ingestion and history.
+
+### Private API
+
+All paths below use `/api/v1` and bearer authentication. Another user's IDs return 404. Lists of rules and watchlists are bounded by the account limits in `.env.example`.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /watchlists`, `GET /watchlists` | Create a named list, optionally with tickers and sector slugs, or list your watchlists |
+| `GET`, `PATCH`, `DELETE /watchlists/{id}` | Read, rename, edit description or delete. Deletion also removes linked rules and their history |
+| `POST /watchlists/{id}/items`, `DELETE /watchlists/{id}/items/{item_id}` | Add either `{"ticker":"TCS"}` or `{"sector":"banking"}`. Repeated additions are harmless. Remove by item ID |
+| `GET /watchlists/{id}/news` | Newest first, with `page`, `page_size`, `min_relevance` and `include_sample` |
+| `GET /watchlists/{id}/sentiment` | Daily IST history per item with `days`, `threshold`, `include_sample` and a comparison with the baseline |
+| `POST /alerts`, `GET /alerts` | Create or list rules |
+| `PATCH`, `DELETE /alerts/{id}` | Pause with `{"is_active":false}`, change thresholds or channels, or delete the rule and its history |
+| `GET /alerts/events` | Inbox with delivery details, `unread_only`, `trigger_type`, `page`, `page_size` |
+| `POST /alerts/events/{event_id}/read`, `POST /alerts/events/read-all` | Mark one or all events as read |
+| `PATCH /auth/me`, `POST /alerts/test` | Save or clear a Telegram destination and test selected channels |
+| `POST /alerts/evaluate` | Superuser only. Evaluate all active accounts and dispatch queued jobs |
+
+### What causes an alert
+
+| `trigger_type` | Condition |
+|---|---|
+| `high_impact_news` | An estimated impact reaches High by default |
+| `watchlist_news` | A watched ticker or sector meets the relevance threshold. Requires a watchlist |
+| `sentiment_change` | A watched item's recent score moves by at least the selected number of points. Requires a watchlist |
+| `regulatory_announcement` | RBI or SEBI source, or a regulatory action classification |
+| `earnings_announcement` | Earnings or quarterly results naming a tracked company |
+| `global_event` | Fed policy, global economy, geopolitics or crude oil with at least Moderate estimated impact by default |
+
+Attach a `watchlist_id` to restrict any rule. Article rules use non-duplicate, impact-analysed news published since rule creation and within `ALERT_MAX_ARTICLE_AGE_HOURS` (24 by default). Future publications wait. Samples are excluded unless `ALERT_INCLUDE_SAMPLE=true`. The feed and sentiment views have their own `include_sample` switch. `ALERT_MIN_COMPANY_RELEVANCE` and `ALERT_MIN_SECTOR_SCORE` default to 0.5.
+
+**Sentiment** measures the tone of coverage on a −100 to +100 scale. More relevant articles have greater weight. By default, the most recent 24 hours need two scored articles and the preceding seven days need three. A move from +20 to −10 is a drop of 30 points and crosses the default 25-point threshold. Missing evidence gives a null change. A shift can trigger once per item per IST day and needs a recent scored article published since the rule was created. The `ALERT_SENTIMENT_*` settings control these windows and counts.
+
+**Impact** estimates how much the news could matter. High impact alone gives no direction or guaranteed price move. Article triggers accept `min_impact_level` from Negligible through Very High. Use `sentiment_change_threshold` for changes, or set `ALERT_DEFAULT_SENTIMENT_CHANGE`. The optional `min_abs_sentiment_score` floor applies to the article score or the recent weighted mean for a change rule.
+
+### Background operation and delivery
+
+- Set `SCHEDULER_ENABLED=true` in `.env` and restart to fetch enabled sources automatically. Keep `ALERT_AFTER_INGEST=true` and the analysis stages enabled. With the scheduler off, `python -m scripts.run_alerts` evaluates stored analyses once. Both manual evaluation paths can send real messages when configured.
+- Each rule records an article only once. At most `ALERT_MAX_EVENTS_PER_RUN` matches per rule send in one pass (default 10). A nonzero `cooldown_minutes` permits one match per interval. Additional matches remain in the inbox with `suppressed=true` and a reason. They do not send later.
+- Channel jobs move from `pending` to `sending` to `sent`, `skipped` or `failed`. A later evaluation resumes unclaimed jobs. A stale in-flight job is marked failed with unknown outcome to avoid blindly resending a message that may have arrived. Provider acceptance and Redis relay do not prove the recipient saw the message.
+- **WebSocket** connects at `ws://127.0.0.1:8000/ws/market-updates`. Public `news` starts at `WS_BROADCAST_MIN_LEVEL` (High). Send `{"action":"subscribe","tickers":["TCS"],"sectors":["banking"]}` to filter public updates by either field. `{"action":"unsubscribe"}` restores all public news. `{"action":"ping"}` receives a pong.
+- For private `alert` messages, send `{"action":"auth","token":"<access_token>"}` after the hello message. Use the bare token inside the frame. The authenticated response includes the unread count and five recent unread events. Reauthenticate after expiry. Public subscriptions never grant private access. Use HTTPS and WSS outside localhost and set explicit `CORS_ORIGINS`.
+- Run one API worker without Redis. Set the same private `REDIS_URL` in cooperating processes for cross-worker WebSocket delivery, including CLI evaluation. Keep separate deployments on isolated Redis services. Without Redis, the CLI can persist events but cannot reach sockets in the API process.
+- **Telegram** requires `TELEGRAM_BOT_TOKEN` and a chat where the bot can send messages. Save your own destination with `PATCH /auth/me` and `{"telegram_chat_id":"123456789"}`. Send null to unlink. **Email** uses the account email and `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, optionally `SMTP_USERNAME` and `SMTP_PASSWORD`. STARTTLS defaults to true on port 587. Test only destinations you control. Destination ownership is not verified by the test endpoint. Restrict registration to trusted users when enabling outbound delivery.
 
 ## Architecture (Phase 1)
 

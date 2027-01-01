@@ -18,10 +18,12 @@ from app.models.market import (
     StockPrice,
 )
 from app.models.news import NewsArticle, NewsSource
-from app.models.user import Alert, User, Watchlist, WatchlistItem
+from app.models.user import Alert, AlertDelivery, AlertEvent, User, Watchlist, WatchlistItem
 
 __all__ = [
     "Alert",
+    "AlertDelivery",
+    "AlertEvent",
     "ArticleCompanyMention",
     "ArticleSectorTag",
     "BacktestResult",

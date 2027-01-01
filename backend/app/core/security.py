@@ -65,6 +65,12 @@ def create_access_token(subject: str, settings: Settings) -> tuple[str, int]:
 
 def decode_access_token(token: str, settings: Settings) -> str | None:
     """Return the subject if the token is valid and unexpired, else None."""
+    claims = access_token_claims(token, settings)
+    return claims[0] if claims else None
+
+
+def access_token_claims(token: str, settings: Settings) -> tuple[str, int] | None:
+    """Validate once and expose the signed expiry to long-lived connections."""
     try:
         payload = jwt.decode(
             token,
@@ -72,8 +78,9 @@ def decode_access_token(token: str, settings: Settings) -> str | None:
             algorithms=[settings.jwt_algorithm],
             options={"require": ["exp", "sub"]},
         )
-    except jwt.PyJWTError:
+        expires_at = int(payload["exp"])
+    except (jwt.PyJWTError, TypeError, ValueError, OverflowError):
         return None
     if payload.get("type") != "access":
         return None
-    return str(payload["sub"])
+    return str(payload["sub"]), expires_at

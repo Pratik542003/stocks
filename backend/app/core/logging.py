@@ -62,3 +62,6 @@ def configure_logging(level: str = "INFO", json_logs: bool = True) -> None:
     logging.getLogger("sqlalchemy.engine").setLevel(
         logging.INFO if level.upper() == "DEBUG" else logging.WARNING
     )
+    # httpx logs full request URLs at INFO and the Telegram bot token is part of that URL.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)

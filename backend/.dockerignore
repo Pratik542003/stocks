@@ -6,3 +6,6 @@ __pycache__
 .pytest_cache
 .ruff_cache
 tests
+review_alerts.py
+verify_store*
+*.db-*

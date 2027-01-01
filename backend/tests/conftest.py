@@ -21,6 +21,11 @@ def make_settings(**overrides) -> Settings:
         secret_key="test-secret-key-that-is-long-enough-0123456789",
         log_json=False,
         log_level="WARNING",
+        redis_url=None,
+        scheduler_enabled=False,
+        telegram_bot_token=None,
+        smtp_host=None,
+        smtp_from=None,
         rate_limit_requests=1000,
         sentiment_backend="lexicon",  # tests must never download or load FinBERT
         entity_ner_backend="none",  # ...nor the NER or embedding models

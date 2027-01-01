@@ -26,7 +26,7 @@ services:
     command: >
       sh -c "alembic upgrade head &&
              python -m scripts.seed_reference_data &&
-             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-max-size 65536"
     environment:
       APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql+asyncpg://stocks:${POSTGRES_PASSWORD:-stocks}@postgres:5432/stocks
@@ -34,6 +34,33 @@ services:
       # Must be 32+ chars and random when APP_ENV=production.
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
+      SCHEDULER_ENABLED: "${SCHEDULER_ENABLED:-false}"
+      ALERT_AFTER_INGEST: "${ALERT_AFTER_INGEST:-true}"
+      MAX_WATCHLISTS_PER_USER: "${MAX_WATCHLISTS_PER_USER:-20}"
+      MAX_ITEMS_PER_WATCHLIST: "${MAX_ITEMS_PER_WATCHLIST:-100}"
+      MAX_ALERTS_PER_USER: "${MAX_ALERTS_PER_USER:-50}"
+      ALERT_MAX_ARTICLE_AGE_HOURS: "${ALERT_MAX_ARTICLE_AGE_HOURS:-24}"
+      ALERT_MAX_EVENTS_PER_RUN: "${ALERT_MAX_EVENTS_PER_RUN:-10}"
+      ALERT_MIN_COMPANY_RELEVANCE: "${ALERT_MIN_COMPANY_RELEVANCE:-0.5}"
+      ALERT_MIN_SECTOR_SCORE: "${ALERT_MIN_SECTOR_SCORE:-0.5}"
+      ALERT_INCLUDE_SAMPLE: "${ALERT_INCLUDE_SAMPLE:-false}"
+      ALERT_SENTIMENT_WINDOW_HOURS: "${ALERT_SENTIMENT_WINDOW_HOURS:-24}"
+      ALERT_SENTIMENT_BASELINE_DAYS: "${ALERT_SENTIMENT_BASELINE_DAYS:-7}"
+      ALERT_SENTIMENT_MIN_CURRENT: "${ALERT_SENTIMENT_MIN_CURRENT:-2}"
+      ALERT_SENTIMENT_MIN_BASELINE: "${ALERT_SENTIMENT_MIN_BASELINE:-3}"
+      ALERT_DEFAULT_SENTIMENT_CHANGE: "${ALERT_DEFAULT_SENTIMENT_CHANGE:-25}"
+      WS_MAX_CONNECTIONS: "${WS_MAX_CONNECTIONS:-200}"
+      WS_BROADCAST_MIN_LEVEL: "${WS_BROADCAST_MIN_LEVEL:-High}"
+      WS_ALLOW_ANY_ORIGIN: "${WS_ALLOW_ANY_ORIGIN:-false}"
+      NOTIFICATION_TIMEOUT_SECONDS: "${NOTIFICATION_TIMEOUT_SECONDS:-10}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_STARTTLS: "${SMTP_STARTTLS:-true}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
     ports:
       - "8000:8000"
     depends_on:

@@ -19,7 +19,17 @@ class UserRead(APIModel):
     email: EmailStr
     full_name: str | None
     is_active: bool
+    telegram_chat_id: str | None = None
     created_at: UTCDatetime
+
+
+class ProfileUpdate(APIModel):
+    full_name: str | None = Field(None, max_length=200)
+    telegram_chat_id: str | None = Field(
+        None, max_length=64, pattern=r"^-?\d{1,20}$|^@[A-Za-z0-9_]{5,32}$",
+        description="Your Telegram chat id (numeric) or @channelname; send null to clear it. "
+        "Check delivery with `POST /alerts/test`",
+    )
 
 
 class TokenResponse(APIModel):
