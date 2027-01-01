@@ -17,7 +17,7 @@ AI-powered news, sentiment and market-impact analysis for Indian equities.
 | 6 | Market data | ✅ |
 | 7 | Historical validation | ✅ |
 | 8 | Watchlists and alerts | ✅ |
-| 9 | Frontend integration | – |
+| 9 | Frontend integration | ✅ (see [../frontend](../frontend/README.md)) |
 | 10 | Testing, Docker, deployment | – |
 
 ## Quick start (Windows PowerShell, SQLite, no Redis)
@@ -106,6 +106,7 @@ Set `SECRET_KEY` (32+ random characters) and `APP_ENV=production` for real deplo
 - Errors always return `{ "error": { "code", "message", "details" }, "request_id" }`.
 - Auth: `POST /auth/register`, `POST /auth/token` (form: `username`=email, `password`), `GET /auth/me`; send `Authorization: Bearer <token>`.
 - Rate-limit headers: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `Retry-After` (on 429).
+- The React client lives in [`../frontend`](../frontend/README.md). Its API types are generated from this schema: `python -m scripts.export_openapi` writes `../frontend/openapi.json`, then `npm run gen:api` in the frontend regenerates the types, so a breaking API change shows up as a compile error.
 
 ## News ingestion (Phase 2)
 
